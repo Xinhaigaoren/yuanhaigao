@@ -14,3 +14,5 @@ __pycache__/
 android/build/
 android/app/build/
 local.properties
+.DS_Store
+Thumbs.db

@@ -1,0 +1,35 @@
+:root {
+    font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+    color: #f8f4e7;
+    background: #253936;
+    --panel: rgba(21, 38, 36, .86);
+    --line: rgba(226, 233, 221, .23);
+    --mint: #e6e9c9;
+    --muted: #c4d0c6;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, .game { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+.game { position: relative; isolation: isolate; }
+#scene { display: block; width: 100%; height: 100%; touch-action: none; outline: none; cursor: grab; }
+#scene:active { cursor: grabbing; }
+button { font: inherit; cursor: pointer; }
+button:focus-visible, .feedback:focus-visible { outline: 2px solid #e9f3b9; outline-offset: 4px; }
+.hud { position: absolute; inset: 0; pointer-events: none; }
+kbd { display: inline-block; margin-right: 3px; border-radius: 4px; border: 1px solid var(--line); min-width: 18px; font: inherit; text-align: center; padding: 1px 4px; color: #fffbea; background: #314742; }
+.door-prompt { position: absolute; left: 50%; bottom: max(78px, calc(env(safe-area-inset-bottom) + 64px)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 42px); min-height: 44px; padding: 8px 14px; color: #fffbea; background: rgba(21, 39, 35, .94); border: 1px solid #e5eac477; border-radius: 9px; box-shadow: 0 5px 20px #142a236e; pointer-events: auto; white-space: nowrap; }
+.door-prompt:hover { background: #394f45; }
+.door-prompt:disabled { cursor: default; }
+.door-prompt kbd { background: #e9edcd; color: #253b32; font-size: 13px; min-width: 23px; font-weight: 700; padding: 2px 4px; }
+#door-action { font-size: 14px; font-weight: 650; }
+.door-name { font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:root { overscroll-behavior: none; }
+button, a { -webkit-tap-highlight-color: transparent; }
+.touch-controls { display: none; }
+.joystick { position: absolute; display: grid; place-items: center; border-radius: 50%; }
+#joystick-thumb { border: 1px solid; border-radius: 50%; }
+.thermal-note { margin: 0; color: #ead5a3; font-size: 13px; }
+.thermal-pause { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: 80%; padding: 14px 20px; border-radius: 12px; background: #20342fec; color: #fffbea; text-align: center; }
+.thermal-pause strong, .thermal-pause span { display: block; }
+.thermal-pause span { margin-top: 4px; font-size: 13px; }
+html .hud.cooling .touch-controls, .hud.cooling .door-prompt { display: none; }

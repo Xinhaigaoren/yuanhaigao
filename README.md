@@ -1,0 +1,26 @@
+# 元海高
+
+海林市高级中学校园探索项目，当前版本 2.2。支持第三人称角色、教学楼探索、交互门、昼夜、局域网房间、聊天与管理员指令，以及手持烟花棒和烟花箱。
+
+## 目录
+
+- `docs/index.html` 为完整离线网页版，也是 GitHub Pages 的发布入口。
+- `game/` 为网页源码、碰撞数据和 Three.js 依赖。
+- `android/` 为 Android 应用与局域网服务源码及游戏资产。
+- `desktop/` 为电脑局域网房间源码。
+- `models/` 保存当前校园与蛋形角色的 Blender 文件。
+- `toolchain/` 提供 Android 构建和签名脚本。
+
+## GitHub Pages
+
+仓库默认分支为 `main`。在仓库 Settings → Pages 选择 GitHub Actions 作为发布来源，之后推送 `main` 会运行 `.github/workflows/pages.yml`，发布 `docs/`。
+
+Pages 网页可直接单机游玩。局域网服务运行在 Android 应用或电脑开房程序中。浏览器是否允许 HTTPS 页面访问局域网 HTTP 服务，取决于浏览器限制及房间配置。
+
+## 本地运行与构建
+
+直接用浏览器打开 `docs/index.html` 即可单机游玩。重新编译网页和 Android 的操作参见 [Android 说明](README_Android.md)，电脑开房参见 [电脑房间说明](desktop/README.md)。构建脚本需要 Python、esbuild，Android 还需要对应 SDK 和 Java 环境。签名密钥由维护者单独保存。
+
+更新源码后应重新生成离线网页并更新 `docs/index.html`，再提交发布。
+
+Three.js 的许可证位于 `game/vendor/three/LICENSE`。

@@ -1,0 +1,456 @@
+import { beginIntro } from './intro.js';
+import { createFramePacing } from './frame-pacing.js';
+import { PlayerController } from './controller.js';
+import { createEngine } from './engine.js';
+import { createDoorSystem } from './doors.js';
+import { createCampusMap } from './campus-map.js';
+import { createSettings } from './settings.js';
+import { setupTouchControls } from './touch.js';
+import { createFrameLoop } from './frame-loop.js';
+import { createPlayerProfile } from './profile.js';
+import { createCampusActivities } from './activities.js';
+import { createCampusLAN } from './lan-client.js';
+import { createHeldItems } from './held-items.js';
+
+const find = id => document.getElementById(id);
+const canvas = find('scene');
+const intro = find('intro');
+const hud = find('hud');
+const androidApp = navigator.userAgent.includes('YuanHaiGaoApp/');
+const needsNativeHeat = androidApp && location.hostname === 'appassets.androidplatform.net';
+if (!androidApp) find('settings-panel').querySelector('a.feedback').target = '_blank';
+document.documentElement.dataset.touch = String(androidApp || matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+
+const validFrameLimits = [24, 30, 60];
+function readFrameLimit() {
+    try {
+        const limit = Number(localStorage.getItem('yhg.frameLimit'));
+        if (validFrameLimits.includes(limit)) return limit;
+    } catch { /* Use the default if the browser disables storage. */ }
+    return 'auto';
+}
+
+async function bin(id) {
+
+    const node = find(id);
+
+    if (node.dataset.src) {
+
+        const response = await fetch(node.dataset.src);
+
+        if (!response.ok) throw new Error('本机模型加载失败，请重新打开应用。');
+
+        node.remove();
+
+        return response.arrayBuffer();
+
+    }
+
+    const text = node.textContent.trim();
+
+    const bytes = typeof Uint8Array.fromBase64 === 'function' ? Uint8Array.fromBase64(text) : unpack(text);
+
+    node.remove();
+
+    const raw = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+
+    return new Response(raw).arrayBuffer();
+
+}
+
+
+function unpack(text) {
+
+    const n = text.length * .75 - (text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0);
+
+    const buffer = new Uint8Array(n);
+
+    const chunkSize = 256 * 1024;
+
+    for (let i = 0, offset = 0; i < text.length; i += chunkSize) {
+
+        const decoded = atob(text.slice(i, i + chunkSize));
+
+        for (let j = 0; j < decoded.length; j++) buffer[offset++] = decoded.charCodeAt(j);
+
+    }
+
+    return buffer;
+
+}
+
+function containsPoint(polygon, x, z) {
+
+    let inside = false;
+
+    let [ax, az] = polygon[polygon.length - 1];
+
+    for (const [bx, bz] of polygon) {
+
+        if ((az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az)) inside = !inside;
+
+        ax = bx;
+
+        az = bz;
+
+    }
+
+    return inside;
+
+}
+
+
+function activeFloor(floors, position) {
+
+    const {x, y, z} = position;
+
+    return floors.find(floor => y >= floor.minY && y < floor.maxY && containsPoint(floor.polygon, x, z));
+
+}
+
+async function boot() {
+    const sequence = beginIntro();
+    let [[campusBuffer, studentBuffer]] = await Promise.all([
+        Promise.all([bin('asset-campus'), bin('asset-student')]), sequence.gameMarkPainted,
+    ]);
+    const config = find('game-data');
+    const {world, plan} = JSON.parse(config.textContent);
+    config.remove();
+    const engine = await createEngine(canvas, () => campusBuffer, () => studentBuffer);
+    campusBuffer = studentBuffer = null;
+    const mobile = {moveX: 0, moveY: 0, run: false, jump: false};
+    const touch = setupTouchControls({mobile});
+    const controller = new PlayerController({camera: engine.camera, domElement: canvas, world, getMobileInput: touch.read});
+    const doors = createDoorSystem({scene: engine.scene, controller, doors: world.doors || [], camera: engine.camera});
+    const floors = world.interior || [];
+    const doorPrompt = find('door-prompt');
+    const doorAction = find('door-action');
+    const doorName = find('door-name');
+    let playing = false, overlay = null, currentDoor = null, currentActivity = null, currentItem = null, interaction = null, currentFloor = null;
+    let nextMapDraw = 0, nextDoorCheck = 0, renderedFrames = 0;
+    let frameLimit = readFrameLimit(), thermalLevel = 0, reportedThermal = null, coolingTimer = 0;
+    const activities = createCampusActivities({scene:engine.scene, controller, world, plan,
+        onRequestBoard: open => setOverlay(open ? 'blackboard' : null),
+        sendRoomNote: text => lan.sendWorld({kind:'board', text})});
+    let portraitColor = null;
+    function refreshPortrait() {
+        const {color} = profile.value();
+        if (overlay !== 'settings' || !isForeground() || !canRender() || color === portraitColor) return;
+        if (engine.paintPortrait(find('profile-preview'), color)) portraitColor = color;
+    }
+    const profile = createPlayerProfile({onChange: value => {
+        engine.setProfile(value);
+        refreshPortrait();
+    }});
+    engine.setProfile(profile.value());
+
+    const pacing = createFramePacing();
+    let sampledYaw = controller.orbitYaw, sampledPitch = controller.orbitPitch;
+    function effectiveLimit() {
+        return pacing.limit(frameLimit, thermalLevel, engine.getQuality() === 'power');
+    }
+    function canRender() {
+        return thermalLevel < 4 && (!needsNativeHeat || reportedThermal !== null);
+    }
+    function showThermalStatus() {
+        const paused = thermalLevel >= 4;
+        hud.classList.toggle('cooling', paused);
+        find('thermal-pause').hidden = !paused;
+        const note = find('thermal-note');
+        note.hidden = thermalLevel === 0;
+        if (paused) note.textContent = '系统温度过高，校园画面已暂停，降温稳定后自动继续。';
+        else if (thermalLevel === 3) note.textContent = '系统报告严重温控，当前帧率上限为 ' + effectiveLimit() + ' 帧。';
+        else if (thermalLevel > 0) note.textContent = '系统报告' + (thermalLevel === 1 ? '轻度' : '中度') + '温控，仍按你的帧率设置运行。';
+    }
+
+    function refreshInteraction() {
+        currentActivity = activities.candidate();
+        currentDoor = doors.candidate();
+        const item = items.candidate();
+        // A nearby box can always be lit. The generic "place" action yields to a
+        // door, chalkboard or basketball hoop when either is already in reach.
+        interaction = item?.kind === 'ignite' ? item : currentActivity || currentDoor || item;
+        const target = interaction;
+        currentItem = item && target === item ? item : null;
+        doorPrompt.hidden = !target;
+        if (!target) return;
+        const {busy, blocked, targetOpen, action, name} = target;
+        const verb = busy && !blocked && target === currentDoor ? (targetOpen ? '正在开门' : '正在关门') : action;
+        doorPrompt.disabled = Boolean(busy || blocked);
+        if (doorAction.textContent !== verb || doorName.textContent !== name) {
+            doorAction.textContent = verb;
+            doorName.textContent = name;
+            doorPrompt.setAttribute('aria-label', verb + ' · ' + name);
+        }
+    }
+    function refreshPosition() {
+        pacing.pause();
+        sampledYaw = controller.orbitYaw;
+        sampledPitch = controller.orbitPitch;
+        touch.clear();
+        controller.clearInput();
+        activities.reset();
+        currentFloor = activeFloor(floors, controller.position);
+        refreshInteraction();
+        map.draw(currentFloor);
+        nextMapDraw = nextDoorCheck = 0;
+    }
+    function resetPlayer() {
+        controller.reset();
+        if (!lan.isConnected()) doors.reset();
+        refreshPosition();
+    }
+    const map = createCampusMap({world, plan, controller, onRequestOpen: () => setOverlay('map'),
+        onRequestClose: () => setOverlay(null), onTeleport: refreshPosition});
+    const settings = createSettings({engine, controller, onRequestOpen: () => setOverlay('settings'),
+        onRequestClose: () => setOverlay(null), onReset: () => { resetPlayer(); setOverlay(null); },
+        getFrameLimit: () => frameLimit,
+        getMovementFps: pacing.fps, onQualityChange: pacing.changed,
+        getTimeAccess: () => ({mode:engine.getDayMode(), guest:lan.isConnected() && !lan.isHost()}),
+        setTime: mode => {
+            if (lan.isConnected()) return lan.setTime(mode);
+            engine.setLocalDayMode(mode);
+            loop.wake();
+        },
+        setFrameLimit: value => {
+            if (value !== 'auto' && !validFrameLimits.includes(value)) return;
+            if (value !== frameLimit) pacing.changed();
+            frameLimit = value;
+            try { localStorage.setItem('yhg.frameLimit', String(value)); } catch { /* Session setting. */ }
+            showThermalStatus();
+        }});
+
+    function isForeground() {
+        return !document.hidden && window.yhgAppActive !== false;
+    }
+    function tick(now, dt) {
+        // Substep the world on slower devices; never catch up time spent in a menu.
+        let remaining = dt;
+        while (remaining > .00001) {
+            const step = Math.min(remaining, .075);
+            doors.update(step);
+            controller.update(step);
+            remaining -= step;
+        }
+        activities.update(dt);
+        items.update();
+        if (now >= nextDoorCheck) {
+            refreshInteraction();
+            nextDoorCheck = now + 95;
+        }
+        engine.frame(controller, dt, true);
+        const looking = Math.abs(controller.orbitYaw - sampledYaw) + Math.abs(controller.orbitPitch - sampledPitch) > .0001;
+        pacing.sample(now, controller.state !== 'idle' || looking);
+        sampledYaw = controller.orbitYaw;
+        sampledPitch = controller.orbitPitch;
+        renderedFrames++;
+        if (now >= nextMapDraw) {
+            currentFloor = activeFloor(floors, controller.position);
+            map.draw(currentFloor);
+            nextMapDraw = now + 125;
+        }
+    }
+    const loop = createFrameLoop({render: tick, getLimit: effectiveLimit,
+        getThermalLevel: () => thermalLevel,
+        getIdleRefreshMs() {
+            const sky = engine.getDayIdleRefreshMs(), sparks = engine.getFireworkRefreshMs();
+            return sky && sparks ? Math.min(sky, sparks) : sky || sparks;
+        },
+        isIdle: () => controller.state === 'idle' && !controller.keys.size &&
+            !mobile.moveX && !mobile.moveY && !doors.isAnimating() && !activities.isAnimating() && !engine.remotePlayersMoving()});
+    const items = createHeldItems({controller, world, engine, wake:loop.wake, bindTouchButton:touch.bindButton,
+        sendRoomAction: change => lan.sendItemAction(change)});
+    let roomClock = null, clockOffset = 0;
+    function placeNewArrival({connected}) {
+        settings.refreshTime();
+        if (!connected) return;
+        const gate = world.spawn;
+        const slot = (Number(lan.status().id) - 1) % 50;
+        // Only separate fresh arrivals at the gate. Someone already exploring a
+        // classroom or a court joins the room at their existing position.
+        if (!gate || !(slot > 0) || Math.hypot(controller.position.x - gate.x, controller.position.z - gate.z) > .12) return;
+        const across = [0, 1.3, -1.3, 2.6, -2.6][slot % 5];
+        const forward = 1.4 + Math.floor(slot / 5) * 1.15;
+        const c = Math.cos(gate.yaw), s = Math.sin(gate.yaw);
+        if (controller.teleportTo({x:gate.x + across*c + forward*s, z:gate.z + across*s - forward*c, yaw:gate.yaw})) refreshPosition();
+    }
+    const lan = createCampusLAN({
+        getProfile:profile.value, getTimeMode:engine.getDayMode,
+        getPose: () => ({x:controller.position.x, y:controller.position.y, z:controller.position.z,
+            yaw:controller.yaw, state:controller.enabled ? controller.state : 'idle'}),
+        onPanel:setOverlay, onWake:loop.wake,
+        onSoloCommand:items.command,
+        onInventory:items.setRoomInventory,
+        onRole:placeNewArrival,
+        onPeers(peers) {
+            if (engine.syncRemotePlayers(peers)) loop.wake();
+        },
+        onWorld(shared) {
+            const doorsChanged = doors.setRoomDoors(shared?.doors ?? null);
+            const boardChanged = activities.setRoomNote(shared?.board ?? null);
+            items.setRoomBoxes(shared?.boxes ?? (shared ? [] : null), shared ? clockOffset : 0);
+            if (doorsChanged || boardChanged) { refreshInteraction(); loop.wake(); }
+        },
+        onClock(clock) {
+            if (clock) {
+                const offset = clock.now - Date.now();
+                if (roomClock?.epoch === clock.epoch && roomClock.mode === clock.mode && Math.abs(offset - clockOffset) < 1200) return;
+                clockOffset = offset;
+                engine.setRoomDayMode(clock.mode, clock.epoch, offset);
+            } else {
+                engine.clearRoomDayMode();
+            }
+            roomClock = clock;
+            settings.refreshTime();
+            loop.wake();
+        },
+    });
+    function syncActivity() {
+        const active = playing && !overlay && isForeground() && canRender();
+        controller.enabled = active;
+        touch.suspend(!active);
+        controller.clearInput();
+        if (!active) {
+            pacing.pause();
+            controller.exitPointerLock();
+        }
+        loop.setActive(active);
+        lan.setForeground(isForeground());
+        refreshPortrait();
+    }
+    function applyThermal(level, couldRender) {
+        thermalLevel = level;
+        showThermalStatus();
+        if (couldRender !== canRender()) syncActivity();
+        else if (canRender()) loop.wake();
+        if (overlay === 'settings') settings.refreshRenderInfo();
+    }
+    window.yhgThermal = level => {
+        if (!Number.isInteger(level) || level < 0 || level > 6 || level === reportedThermal) return;
+        const couldRender = canRender();
+        reportedThermal = level;
+        clearTimeout(coolingTimer);
+        // Escalate immediately. Only release a restriction after a stable, cooler reading.
+        if (level < thermalLevel) coolingTimer = setTimeout(() => applyThermal(level, canRender()), 30000);
+        else applyThermal(level, couldRender);
+    };
+    window.yhgThermal(window.yhgThermalLevel);
+    function setOverlay(next) {
+        if (!playing || overlay === next) return;
+        const previous = overlay;
+        overlay = next;
+        document.documentElement.dataset.overlay = overlay || '';
+        syncActivity();
+        const opener = previous === 'map' ? 'campus-map-open' : previous === 'blackboard' ? 'door-prompt'
+            : previous === 'chat' && lan.isConnected() ? 'lan-chat-open' : 'settings-toggle';
+        if (previous === 'settings') settings.setOpen(false);
+        if (previous === 'map') map.setOpen(false);
+        if (previous === 'blackboard') activities.setBoardOpen(false);
+        if (previous === 'room' || previous === 'chat') lan.setOpen(null);
+        canvas.inert = Boolean(overlay);
+        hud.hidden = Boolean(overlay);
+        if (next === 'settings') { settings.setOpen(true); refreshPortrait(); }
+        else if (next === 'map') map.setOpen(true);
+        else if (next === 'blackboard') activities.setBoardOpen(true);
+        else if (next === 'room' || next === 'chat') lan.setOpen(next);
+        else if (previous) {
+            // Touch and mouse players can resume movement immediately. Keyboard users return to their launcher.
+            (document.documentElement.dataset.touch === 'true' ? canvas : find(opener)).focus({preventScroll:true});
+        }
+    }
+    window.yhgBack = () => {
+        if (!overlay) return false;
+        setOverlay(overlay === 'room' ? 'settings' : null);
+        return true;
+    };
+    window.yhgActive = value => { window.yhgAppActive = Boolean(value); syncActivity(); };
+    document.addEventListener('visibilitychange', syncActivity);
+    window.addEventListener('pagehide', () => { loop.setActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
+    window.addEventListener('pageshow', syncActivity);
+    for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup']) {
+        document.addEventListener(type, loop.wake, {capture:true, passive:true});
+    }
+    document.addEventListener('pointermove', event => {
+        if (event.buttons || event.pointerType === 'touch' || controller.pointerLocked) loop.wake();
+    }, {capture:true, passive:true});
+
+    const lock = find('lock');
+    lock.addEventListener('click', () => {
+        setOverlay(null);
+        if (controller.enabled) controller.requestPointerLock();
+    });
+    function useInteraction() {
+        if (!controller.enabled) return false;
+        refreshInteraction();
+        if (doorPrompt.hidden || doorPrompt.disabled) return false;
+        if (currentItem) items.interact(currentItem.id);
+        else if (interaction === currentActivity) activities.interact(currentActivity.id);
+        else doors.interact(currentDoor.id, lan.isConnected() ? change => lan.sendWorld(change) : null);
+        refreshInteraction();
+        loop.wake();
+        if (!overlay) canvas.focus({preventScroll:true});
+        return true;
+    }
+    doorPrompt.addEventListener('click', useInteraction);
+    document.addEventListener('keydown', event => {
+        if (!playing || event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return;
+        if (event.key === 'Escape' && overlay) {
+            event.preventDefault();
+            window.yhgBack();
+            return;
+        }
+        if (overlay || !controller.enabled) return;
+        if (event.code === 'KeyM') { event.preventDefault(); setOverlay('map'); }
+        if (event.code === 'KeyR') resetPlayer();
+        if (event.code === 'KeyE' && useInteraction()) event.preventDefault();
+    });
+    window.addEventListener('resize', loop.wake);
+    canvas.addEventListener('webglcontextrestored', () => { loop.wake(); refreshPortrait(); });
+    canvas.addEventListener('campusresolutionchange', () => {
+        pacing.changed();
+        loop.wake();
+        if (overlay === 'settings') settings.refreshRenderInfo();
+    });
+    syncActivity();
+    resetPlayer();
+    // Warm the first playable view behind the second mark, including shader compilation.
+    if (isForeground() && canRender()) {
+        engine.frame(controller, 0, true);
+        renderedFrames++;
+    }
+    await sequence.finished;
+    playing = true;
+    hud.hidden = false;
+    intro.hidden = true;
+    document.documentElement.dataset.intro = 'done';
+    document.documentElement.dataset.game = 'playing';
+    canvas.focus({preventScroll:true});
+    syncActivity();
+    lan.start();
+    window.campusStatus = () => ({
+        playing, overlay, frameLimit, movementFps:pacing.fps(), effectiveFrameLimit: effectiveLimit(), thermalLevel, renderedFrames,
+        quality: engine.getQuality(), effectiveQuality: engine.stats.effectiveQuality, renderResolution: engine.stats.renderResolution,
+        position: {x:controller.position.x, y:controller.position.y, z:controller.position.z},
+        yaw:controller.yaw, cameraYaw:controller.cameraYaw, zoom:engine.camera.zoom,
+        camera:{x:engine.camera.position.x, y:engine.camera.position.y, z:engine.camera.position.z},
+        movement:controller.state, running:controller.running, runToggle:mobile.run,
+        grounded:controller.grounded, clips:engine.stats.studentClips,
+        campusMeshes:engine.stats.campusMeshes, floor:currentFloor?.floor ?? null,
+        door:currentDoor ? {...currentDoor} : null, doors:doors.states(),
+        profile:profile.value(), activity:currentActivity ? {...currentActivity} : null,
+        items:items.status(), itemAction:currentItem ? {...currentItem} : null, fireworks:engine.getFireworkStats(),
+        daylight:engine.getDaylightState(), remotePlayers:engine.getRemotePlayerStats(),
+        lan:lan.status(),
+    });
+}
+
+boot().catch(error => {
+    console.error(error);
+    document.documentElement.dataset.intro = 'error';
+    document.documentElement.dataset.game = 'error';
+    find('intro-reason').textContent = androidApp
+        ? '请重新打开游戏。如果问题持续，请检查 Android 系统 WebView 或 Chrome 更新。'
+        : '请重新打开游戏，或使用支持 WebGL 2 的浏览器。';
+    find('intro-error').hidden = false;
+    find('intro-retry').addEventListener('click', () => location.reload());
+});

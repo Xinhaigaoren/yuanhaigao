@@ -1,0 +1,411 @@
+import {createLanInterface} from './lan-ui.js';
+
+const homePort = '18761';
+const initialStatus = '连接同一 Wi-Fi，输入房主提供的地址。';
+const sameWeb = () => /^https?:$/.test(location.protocol);
+const hostedApp = () => location.origin === 'https://appassets.androidplatform.net' &&
+    navigator.userAgent.includes('YuanHaiGaoApp/');
+
+function fault(value) {
+    return Object.assign(new Error(typeof value?.error === 'string' ? value.error : '无法连接房间，请检查 Wi-Fi 和房主地址。'),
+        {code: value?.code || 'network'});
+}
+
+export function parseRoomAddress(raw, localInterfaceHint = false) {
+    const text = String(raw || '').trim();
+    if (!text || text.length > 290) throw fault({error:'请输入房主提供的局域网地址。'});
+    const scheme = /^[a-z][a-z\d+.-]*:\/\//i.test(text);
+    let u;
+    try { u = new URL(scheme ? text : 'http://' + text); }
+    catch { throw fault({error:'地址格式不正确，请使用房主显示的地址。'}); }
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || (u.pathname !== '/' && u.pathname !== '/index.html'))
+        throw fault({error:'请使用房间首页的 HTTP 地址。'});
+    if (!scheme && !u.port) u.port = homePort;
+    const h = u.hostname.toLowerCase(), ip = h.split('.').map(Number);
+    const numeric = /^\d+\.\d+\.\d+\.\d+$/.test(h);
+    if (hostedApp() && (u.protocol !== 'http:' || !numeric))
+        throw fault({error:'安卓端请使用房主显示的局域网 IPv4 地址。'});
+    const local = h === 'localhost' || /^[a-z][a-z\d-]*$/.test(h) || h.endsWith('.local') ||
+        (/^\[/.test(h) && (h === '[::1]' || /^\[(?:f[cd]|fe[89ab])/.test(h))) ||
+        (/^\d+\.\d+\.\d+\.\d+$/.test(h) && (ip[0] === 10 || ip[0] === 127 ||
+            (ip[0] === 192 && ip[1] === 168) || (ip[0] === 172 && ip[1] >= 16 && ip[1] <= 31) ||
+            (ip[0] === 169 && ip[1] === 254) || (ip[0] === 100 && ip[1] >= 64 && ip[1] < 128)));
+    // Android validates numbered school networks against the device's Wi-Fi/Ethernet
+    // subnet. An interface supplied by the local desktop host is only for display.
+    if (!local && u.origin !== location.origin && !(numeric && (hostedApp() || localInterfaceHint)))
+        throw fault({error:'请输入房主在局域网上的地址。'});
+    return u.origin;
+}
+
+// Only the Android app's packaged page receives the native MessagePort. A browser
+// joins other computers by navigating to the room homepage and then using same-origin requests.
+function transport() {
+    const pending = new Map();
+    let sequence = 0;
+    if (hostedApp()) window.yhgLanReply = (id, ok, payload) => {
+        const done = pending.get(id);
+        if (!done) return;
+        pending.delete(id); clearTimeout(done.timer);
+        if (ok && payload?.ok !== false) done.resolve(payload || {});
+        else done.reject(fault(payload));
+    };
+    function native(method, ...args) {
+        return new Promise((resolve, reject) => {
+            const bridge = hostedApp() && window.YhgLan;
+            if (!bridge || typeof bridge[method] !== 'function') {
+                reject(fault({error:'联机组件尚未就绪，请稍后再试。'})); return;
+            }
+            const id = ++sequence;
+            const timer = setTimeout(() => {
+                pending.delete(id); reject(fault({error:'房间响应超时，请检查局域网连接。'}));
+            }, 10000);
+            pending.set(id, {resolve, reject, timer});
+            try { bridge[method](id, ...args); }
+            catch (err) { clearTimeout(timer); pending.delete(id); reject(err); }
+        });
+    }
+    async function request(action, data, keepalive = false) {
+        const body = new URLSearchParams(data).toString();
+        if (hostedApp()) return native('request', action, body);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        try {
+            const response = await fetch('/api/' + action, {method:'POST', mode:'same-origin', credentials:'omit',
+                redirect:'error', cache:'no-store', keepalive, signal:controller.signal, body,
+                headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8', 'X-YHG-Room':'1'}});
+            let result;
+            try { result = await response.json(); } catch { throw fault({error:'这个地址没有运行元海高房间。'}); }
+            if (!response.ok || !result?.ok) throw fault(result);
+            return result;
+        } catch (error) {
+            if (error.code && typeof error.code === 'string') throw error;
+            throw fault(null);
+        } finally { clearTimeout(timer); }
+    }
+    return {native, request};
+}
+
+function readPreference(storage, key) { try { return window[storage].getItem(key) || ''; } catch { return ''; } }
+function remember(storage, key, value) {
+    try {
+        if (value) window[storage].setItem(key, value);
+        else window[storage].removeItem(key);
+    } catch { /* The current game still works without storage. */ }
+}
+
+export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel, onWake, onRole, onWorld, getTimeMode, onInventory, onSoloCommand}) {
+    const io = transport(), isApp = hostedApp();
+    let phase = 'offline', status = initialStatus, roomUrl = '', id = null, admin = false, room = '', token = '';
+    let hosting = false, clockKey = '', clockOffset = 0, worldRevision = null, playersVersion = null, latest = 0, generation = 0;
+    let timer = 0, syncing = false, foreground = !document.hidden, failures = 0, started = false, lastContact = 0;
+    let peers = [], rosterKey = '', queuedWorld = Promise.resolve(), lastPoll = -Infinity;
+    let inventoryVersion = -1, inventory = null, itemsSupported = false, nextItemRequest = 0;
+    const upgradeNotice = '这个房间需要更新到 2.2 才能领用烟花道具。';
+    const hostTag = 'yhg.lanHost.' + location.origin;
+    let hostKey = '', desktopInvite = '';
+    const ui = createLanInterface({open:onPanel, join, say, leave:disconnect});
+    ui.setAddress((!isApp && sameWeb() ? location.origin : readPreference('localStorage', 'yhg.lanAddress')) || '');
+    function connected() { return phase === 'joined' || phase === 'retry'; }
+    function render() {
+        const loopback = roomUrl && /^(?:127\.|localhost$|\[::1\]$)/i.test(new URL(roomUrl).hostname);
+        const invite = loopback ? desktopInvite : roomUrl;
+        ui.render({phase, admin, id, status, native:isApp, hostBridge:!!window.YhgLan, url:invite, hosting, itemsSupported});
+    }
+    function setPhase(value, message) { phase = value; status = message; render(); }
+    function clock(value, now) {
+        if (!value || !['day','night','cycle'].includes(value.mode) || !Number.isFinite(value.epoch) || !Number.isFinite(now)) return;
+        const key = value.mode + '/' + value.epoch;
+        const offset = now - Date.now();
+        if (key === clockKey && Math.abs(offset - clockOffset) < 1200) return;
+        clockKey = key; clockOffset = offset; onClock?.({mode:value.mode, epoch:value.epoch, now});
+        onWake?.();
+    }
+    function reset() {
+        clearTimeout(timer); timer = 0; syncing = false;
+        token = ''; id = null; admin = false; room = ''; roomUrl = ''; hosting = false; failures = 0;
+        clockKey = ''; worldRevision = playersVersion = null; latest = 0; peers = []; rosterKey = '';
+        inventoryVersion = -1; inventory = null; itemsSupported = false; queuedWorld = Promise.resolve();
+        onInventory?.(null);
+        onPeers?.([]); onClock?.(null); onWorld?.(null); onRole?.({connected:false, admin:false});
+        onWake?.();
+    }
+    function schedule(ms = 0) {
+        clearTimeout(timer); timer = 0;
+        if (connected() && !syncing && foreground) timer = setTimeout(sync, Math.max(ms, lastPoll + 75 - performance.now()));
+    }
+    function acceptInventory(reply, showGift = false) {
+        const inv = reply.inventory, v = reply.inventoryVersion;
+        if (!inv || !Number.isSafeInteger(v) || v < 0 || v <= inventoryVersion) return;
+        inventoryVersion = v;
+        const previous = inventory;
+        inventory = {sparkler:inv.sparkler === true,
+            firework_box:Number.isInteger(inv.firework_box) ? Math.max(0, Math.min(64, inv.firework_box)) : 0,
+            held:inv.held === 'sparkler' || inv.held === 'firework_box' ? inv.held : 'none'};
+        onInventory?.({...inventory});
+        if (showGift && previous) {
+            const gifts = [];
+            if (inventory.sparkler && !previous.sparkler) gifts.push('烟花棒');
+            const more = inventory.firework_box - previous.firework_box;
+            if (more > 0) gifts.push('烟花箱 ×' + more);
+            if (gifts.length) ui.notify('你收到了' + gifts.join('、'));
+        }
+        onWake?.();
+    }
+    function enterInventory(reply) {
+        nextItemRequest = 0; inventoryVersion = -1; inventory = null; queuedWorld = Promise.resolve();
+        itemsSupported = !!reply.inventory && Number.isSafeInteger(reply.inventoryVersion);
+        if (itemsSupported) acceptInventory(reply);
+        else onInventory?.({sparkler:false, firework_box:0, held:'none'});
+    }
+    function updatePlayers(players) {
+        const names = JSON.stringify(players.map(p => [p.id,p.nickname,p.color,p.admin]));
+        if (names !== rosterKey) { ui.people(players, id); rosterKey = names; }
+        const next = players.filter(p => String(p.id) !== id).map(p => ({id:String(p.id), nickname:p.nickname,
+            color:p.color, x:p.x, y:p.y, z:p.z, yaw:p.yaw, state:p.movement, admin:!!p.admin,
+            held:p.held === 'sparkler' || p.held === 'firework_box' ? p.held : 'none'}));
+        const changed = next.length !== peers.length || next.some((p,i) => {
+            const old = peers[i];
+            return p.id !== old.id || p.nickname !== old.nickname || p.color !== old.color || p.x !== old.x ||
+                p.y !== old.y || p.z !== old.z || p.yaw !== old.yaw || p.state !== old.state || p.held !== old.held;
+        });
+        if (changed) { peers = next; onPeers?.(peers); onWake?.(); }
+    }
+    async function sync() {
+        timer = 0;
+        if (syncing || !connected() || !foreground) return;
+        syncing = true;
+        lastPoll = performance.now();
+        const at = generation, pose = getPose();
+        let delay = pose.state === 'idle' && peers.length === 0 ? 400 : 200;
+        try {
+            const fields = {token, since:latest, x:pose.x, y:pose.y, z:pose.z, yaw:pose.yaw,
+                movement:pose.state || 'idle', ...getProfile()};
+            if (worldRevision !== null) fields.sinceWorld = worldRevision;
+            if (playersVersion !== null) fields.sincePlayers = playersVersion;
+            if (itemsSupported && inventoryVersion >= 0) fields.sinceInventory = inventoryVersion;
+            const snap = await io.request('sync', fields);
+            if (generation !== at) return;
+            if (phase === 'retry') setPhase('joined', '已恢复房间连接。');
+            failures = 0; lastContact = Date.now();
+            acceptInventory(snap, true);
+            if (Array.isArray(snap.players)) {
+                updatePlayers(snap.players);
+                playersVersion = snap.playersVersion ?? null;
+            }
+            if (Array.isArray(snap.messages)) {
+                const fresh = snap.messages.filter(m => m.seq > latest);
+                ui.append(fresh);
+                for (const m of fresh) latest = Math.max(latest, m.seq);
+            }
+            if (Number.isFinite(snap.latest)) latest = Math.max(latest, snap.latest);
+            if (snap.world && snap.world.revision !== worldRevision) {
+                worldRevision = snap.world.revision; onWorld?.(snap.world); onWake?.();
+            }
+            clock(snap.time, snap.now);
+        } catch (e) {
+            if (at !== generation) return;
+            // A sleeping phone may lose its player lease while still serving the
+            // whole campus. Reclaim only this host's lease, keeping guests online.
+            if ((e.code === 'gone' || e.code === 'expired') && admin && (hosting || hostKey) &&
+                Date.now() - lastContact > 60000) {
+                try {
+                    const result = await io.request('join', isApp ? getProfile() : {...getProfile(),hostKey});
+                    if (generation !== at) return;
+                    id = String(result.id); token = result.token; admin = result.admin === true;
+                    latest = 0; playersVersion = worldRevision = null; rosterKey = ''; clockKey = '';
+                    lastContact = Date.now(); failures = 0; delay = 0;
+                    enterInventory(result);
+                    setPhase('joined', '已回到房间 · ' + room + ' · 编号 #' + id);
+                    clock(result.time, result.now); onRole?.({connected:true,admin});
+                } catch (error) {
+                    if (generation !== at) return;
+                    if (error.code === 'denied') { await disconnect(error.message, false); return; }
+                    setPhase('retry','正在恢复房主连接。'); delay = 3000;
+                }
+                return;
+            }
+            if (e.code === 'gone' || e.code === 'denied' || e.code === 'expired' || e.code === 'kicked') {
+                await disconnect(e.message, false); return;
+            }
+            failures++; delay = Math.min(5000, 500 * 2**Math.min(failures, 4));
+            if (failures >= 2 && phase !== 'retry') {
+                setPhase('retry','暂时联系不上房间，正在重连。');
+                ui.notify(status); peers = []; playersVersion = null; onPeers?.([]); onWake?.();
+            }
+        } finally {
+            if (generation === at) { syncing = false; schedule(delay); }
+        }
+    }
+    async function join(create = false, raw = '') {
+        if (phase !== 'offline') return false;
+        const at = ++generation;
+        let prepared = false;
+        const requestedTime = create ? getTimeMode?.() : null;
+        try {
+            if (!create) roomUrl = parseRoomAddress(raw || (!isApp && sameWeb() ? location.origin : ''));
+            if (!isApp && (!sameWeb() || roomUrl !== location.origin)) {
+                if (create) throw fault({error:'请在安卓应用或电脑房主程序中创建房间。'});
+                location.assign(roomUrl + '/?join=1'); return false;
+            }
+            setPhase('joining', create ? '正在创建房间…' : '正在加入房间…');
+            if (isApp) {
+                const ready = create ? await io.native('start') : await io.native('connect', roomUrl);
+                prepared = true;
+                if (at !== generation) return false;
+                if (create) roomUrl = parseRoomAddress(ready.address);
+            }
+            const profile = getProfile();
+            const result = await io.request('join', !isApp && hostKey ? {...profile, hostKey} : profile);
+            if (generation !== at) { io.request('leave', {token:result.token}).catch(() => {}); return false; }
+            id = String(result.id); token = result.token; admin = result.admin === true; room = String(result.room || '');
+            lastContact = Date.now();
+            hosting = isApp && create;
+            enterInventory(result);
+            setPhase('joined', (admin ? '你是房主' : '已加入房间') + ' · ' + room + ' · 编号 #' + id);
+            if (isApp && !create) remember('localStorage', 'yhg.lanAddress', roomUrl);
+            ui.people([{id,...profile,admin}], id);
+            onRole?.({connected:true,admin});
+            clock(result.time, result.now); schedule(); ui.notify(status);
+            if (hosting && admin && ['night','cycle'].includes(requestedTime)) await say('/time ' + requestedTime);
+            return true;
+        } catch (error) {
+            if (at !== generation) return false;
+            if (prepared && isApp) await io.native('stop').catch(() => {});
+            const message = error.message || '无法加入房间。';
+            reset(); setPhase('offline', message); ui.notify(message);
+            return false;
+        }
+    }
+    async function disconnect(message, notifyServer = true) {
+        if (phase === 'offline' || phase === 'leaving') return;
+        ++generation; clearTimeout(timer);
+        const oldToken = token;
+        setPhase('leaving', '正在离开房间…');
+        if (notifyServer && oldToken) await io.request('leave',{token:oldToken},true).catch(() => {});
+        if (isApp) await io.native('stop').catch(() => {});
+        reset();
+        const ended = typeof message === 'string' ? message : '已返回单人校园。';
+        setPhase('offline', ended); ui.notify(ended);
+    }
+    function queueItem(action, fields) {
+        if (!connected()) return Promise.resolve(false);
+        if (!itemsSupported) { ui.notify(upgradeNotice); return Promise.resolve(false); }
+        const at = generation, session = token;
+        const run = async () => {
+            if (!connected() || generation !== at || token !== session) return false;
+            // Serialize item changes and retry a lost reply with the same id. A debit
+            // or grant that already reached the host must not be applied a second time.
+            const data = {token:session,...fields, requestId:String(++nextItemRequest)};
+            for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                    const reply = await io.request(action, data);
+                    if (generation !== at || token !== session) return false;
+                    acceptInventory(reply);
+                    if (reply.notice) ui.notify(reply.notice);
+                    schedule(); return true;
+                } catch (e) {
+                    if (generation !== at || token !== session) return false;
+                    if (attempt === 0 && (e.code === 'network' || e.code === 'timeout')) continue;
+                    ui.notify(e.message); schedule(); return false;
+                }
+            }
+        };
+        queuedWorld = queuedWorld.then(run, run);
+        return queuedWorld;
+    }
+    function sendItemAction(change) {
+        if (!change) return Promise.resolve(false);
+        if (change.kind === 'equip') return queueItem('world',{kind:'equip',item:change.item});
+        if (change.kind === 'place') return queueItem('world',{kind:'place',x:change.x,y:change.y,z:change.z});
+        if (change.kind === 'ignite') return queueItem('world',{kind:'ignite',id:change.id});
+        return Promise.resolve(false);
+    }
+    async function say(text) {
+        if (phase === 'offline') {
+            if (text.toLowerCase() === '/help') {
+                ui.notify('输入 /give @s sparkler 领取烟花棒，或 /give @s firework_box 3 领取三个烟花箱。');
+                return true;
+            }
+            if (!text.startsWith('/')) { ui.notify('请输入以 / 开头的单机指令。'); return false; }
+            const result = await onSoloCommand?.(text);
+            ui.notify(typeof result === 'string' ? result : result?.notice || '指令无效，输入 /help 查看用法。');
+            return typeof result === 'string' || result?.ok === true;
+        }
+        if (!connected()) return false;
+        if (/^\/give(?:\s|$)/i.test(text) && (admin || itemsSupported)) return queueItem('say',{text});
+        const at = generation;
+        try {
+            const result = await io.request('say', {token,text});
+            if (generation !== at) return false;
+            if (result.notice) ui.notify(result.notice);
+            schedule(); return true;
+        } catch (error) {
+            if (generation === at) ui.notify(error.message);
+            return false;
+        }
+    }
+    function sendWorld(change) {
+        if (!connected()) return Promise.resolve(false);
+        const at = generation;
+        const fields = change.kind === 'door' ? {kind:'door', id:change.id, open:String(!!change.open)} :
+            change.kind === 'board' ? {kind:'board', text:change.text || ''} : null;
+        if (!fields) return Promise.resolve(false);
+        const run = async () => {
+            if (at !== generation || !connected()) return false;
+            try {
+                await io.request('world', {token,...fields});
+                if (at === generation) schedule();
+                return at === generation;
+            } catch (error) {
+                if (at === generation) { worldRevision = null; ui.notify(error.message); schedule(); }
+                return false;
+            }
+        };
+        queuedWorld = queuedWorld.then(run, run);
+        return queuedWorld;
+    }
+    function setForeground(value) {
+        if (foreground === !!value) return;
+        foreground = !!value;
+        if (foreground) schedule(); else { clearTimeout(timer); timer = 0; }
+    }
+    window.addEventListener('yhg-lan-ready', render);
+    window.addEventListener('pagehide', event => {
+        setForeground(false);
+        if (!event.persisted && token && !isApp) io.request('leave', {token}, true).catch(() => {});
+    });
+    document.addEventListener('keydown', event => {
+        if (!started || (!connected() && (phase !== 'offline' || event.key !== '/')) || document.documentElement.dataset.overlay || document.hidden || event.defaultPrevented ||
+            event.isComposing || event.keyCode === 229 || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
+            /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || '') || event.target?.isContentEditable) return;
+        if (event.code !== 'KeyT' && event.key !== '/') return;
+        event.preventDefault(); onPanel('chat');
+        if (event.key === '/') ui.primeCommand();
+    });
+    render();
+    return {setOpen:ui.setOpen, disconnect, setForeground, sendWorld, sendItemAction,
+        isConnected:connected, isHost:() => connected() && admin,
+        setTime:mode => ['day','night','cycle'].includes(mode) ? say('/time ' + mode) : Promise.resolve(false),
+        status:() => ({phase,connected:connected(),admin,id,room,peers:peers.length}),
+        start() {
+            if (started) return;
+            started = true;
+            if (isApp || !sameWeb()) return;
+            const u = new URL(location.href);
+            const supplied = new URLSearchParams(u.hash.slice(1)).get('host');
+            const guest = u.searchParams.get('join') === '1';
+            hostKey = supplied || (!guest ? readPreference('sessionStorage', hostTag) : '');
+            if (guest && !supplied) remember('sessionStorage', hostTag, '');
+            const hint = u.searchParams.get('invite');
+            if (hostKey && /^(?:127\.|localhost$|\[::1\]$)/i.test(u.hostname) &&
+                /^\d{1,3}(\.\d{1,3}){3}$/.test(hint || '') && !hint.startsWith('127.')) {
+                try { desktopInvite = parseRoomAddress(u.protocol + '//' + hint + (u.port ? ':' + u.port : ''), true); }
+                catch { /* Ignore a malformed launcher hint. */ }
+            }
+            if (supplied) {
+                remember('sessionStorage', hostTag, supplied);
+                u.hash = ''; history.replaceState(null,'',u.href);
+            }
+            if (hostKey || guest) join(false, location.origin);
+        }};
+}

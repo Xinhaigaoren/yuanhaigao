@@ -1,0 +1,224 @@
+.hud {
+    --tool-top: max(12px, env(safe-area-inset-top));
+    --tool-left: max(12px, env(safe-area-inset-left));
+    --tool-size: 48px;
+}
+.settings-toggle {
+    position: absolute;
+    top: var(--tool-top);
+    left: var(--tool-left);
+    width: var(--tool-size);
+    height: var(--tool-size);
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background: var(--panel);
+    color: #f5f5da;
+    pointer-events: auto;
+    touch-action: manipulation;
+}
+.settings-toggle span { font-family: "Segoe UI Symbol", sans-serif; font-size: 26px; line-height: 1; }
+.settings-toggle:hover, .settings-toggle:active { background: #40544a; }
+
+.settings-panel {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: radial-gradient(ellipse at 20% 0%, #30483a, transparent 67%), #182d27;
+    color: #f6f4e7;
+    -webkit-tap-highlight-color: transparent;
+}
+.settings-panel:not([open]) { display: none; }
+.settings-panel::backdrop { background: #182d27; }
+.settings-page {
+    min-height: 100%;
+    display: flex;
+    padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+}
+.settings-content { flex: 0 1 27rem; min-width: 0; margin: auto; }
+.settings-panel h2 { margin: 0 0 1.4rem; font-size: clamp(24px, 5vw, 34px); font-weight: 650; }
+.settings-profile {
+    display: grid;
+    grid-template-columns: clamp(68px, 20vw, 110px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    margin: 0 0 18px;
+}
+#profile-preview {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 1;
+    object-fit: contain;
+    align-self: center;
+    border: 1px solid #546a5d;
+    border-radius: 12px;
+    background: #314942;
+}
+.profile-fields { min-width: 0; }
+.profile-nickname, .profile-colors legend { color: #d4dfcd; font-size: 14px; font-weight: 600; }
+.profile-nickname { display: grid; gap: 4px; }
+.profile-nickname small { margin-inline-start: .35rem; color: #c0cdc3; font-size: 11px; font-weight: 400; }
+.profile-nickname input {
+    width: 100%;
+    min-width: 0;
+    height: 42px;
+    padding: 4px 9px;
+    border: 1px solid #63766a;
+    border-radius: 8px;
+    background: #263b32;
+    color: #fff;
+    font: inherit;
+    font-size: 16px;
+    -webkit-user-select: text;
+    user-select: text;
+}
+.profile-nickname input:focus-visible { outline: 2px solid #eff6ba; outline-offset: 2px; }
+.profile-colors { min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
+.profile-colors legend { margin-bottom: 3px; padding: 0; }
+.profile-colors .settings-options { gap: 4px; }
+.profile-colors .settings-options span { gap: 5px; min-height: 42px; padding: 3px; font-size: 14px; }
+.profile-colors .settings-options span::before {
+    content: "";
+    width: 11px;
+    height: 11px;
+    border: 1px solid #ffffff99;
+    border-radius: 50%;
+    background: var(--swatch);
+}
+.profile-colors label:nth-child(1) { --swatch: #c64447; }
+.profile-colors label:nth-child(2) { --swatch: #328457; }
+.profile-colors label:nth-child(3) { --swatch: #477fbd; }
+.settings-quality { min-width: 0; margin: 0; padding: 0; border: 0; }
+.settings-quality legend { width: 100%; margin: 0 0 9px; padding: 0; color: #d4dfcd; font-size: 14px; font-weight: 600; }
+#settings-render-size { margin-top: 5px; color: #bfcec2; font-size: 12px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.settings-options, .settings-actions { display: grid; gap: 7px; }
+.settings-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.settings-options label { position: relative; cursor: pointer; }
+.settings-options input { position: absolute; opacity: 0; }
+.settings-options span, .settings-actions > *, .settings-resume {
+    width: 100%;
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 7px;
+    border: 1px solid #63766a;
+    border-radius: 9px;
+    background: #30463b;
+    color: #f6f4e7;
+    font: inherit;
+    font-size: 15px;
+    line-height: 1.2;
+    touch-action: manipulation;
+}
+.settings-options input:checked + span { border-color: #d2e39e; background: #c7d99a; color: #213a2c; font-weight: 700; }
+.settings-options input:focus-visible + span, .settings-panel :is(button, a):focus-visible { outline: 2px solid #eff6ba; outline-offset: 3px; }
+.settings-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 18px 0 10px; }
+.settings-frame {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 12px;
+    color: #d4dfcd;
+    font-size: 14px;
+    font-weight: 600;
+}
+.settings-frame select {
+    min-width: 9rem;
+    min-height: 48px;
+    padding: 4px 10px;
+    border: 1px solid #63766a;
+    border-radius: 9px;
+    background: #30463b;
+    color: #f6f4e7;
+    font: inherit;
+}
+.settings-frame select:focus-visible { outline: 2px solid #eff6ba; outline-offset: 3px; }
+.settings-sensitivity {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    margin: 15px 0 0;
+    color: #d4dfcd;
+    font-size: 14px;
+    font-weight: 600;
+}
+.settings-sensitivity span { font-variant-numeric: tabular-nums; }
+.settings-sensitivity input {
+    grid-column: 1 / -1;
+    width: 100%;
+    height: 42px;
+    margin: 0;
+    accent-color: #c7d99a;
+    cursor: pointer;
+    touch-action: pan-y;
+}
+.settings-sensitivity input:focus-visible { outline: 2px solid #eff6ba; outline-offset: 1px; }
+.settings-actions .feedback { gap: 5px; text-decoration: none; }
+.settings-actions .feedback span { font-size: 14px; }
+.settings-actions > :hover { background: #40574a; }
+.settings-desktop { margin: 4px 0 16px; }
+.settings-desktop button {
+    padding: 6px 0;
+    border: 0;
+    background: transparent;
+    color: #e5ebc9;
+    font-size: 14px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.settings-desktop p { margin: 4px 0 0; color: #c5d3c7; font-size: 12px; line-height: 1.5; }
+.settings-resume { border-color: #dce7bc; background: #e4ebcb; color: #243e32; font-weight: 700; }
+.settings-resume:hover { background: #f1f5d8; }
+@media (pointer: coarse), (hover: none) {
+    .settings-desktop { display: none; }
+}
+@media (max-height: 400px) {
+    .settings-page { padding-top: max(10px, env(safe-area-inset-top)); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+    .settings-panel h2 { margin-bottom: 10px; font-size: 24px; }
+    .settings-actions { margin: 10px 0 7px; }
+    .settings-frame { margin-top: 6px; }
+    .settings-sensitivity { margin-top: 6px; }
+}
+@media (orientation: landscape) and (max-height: 480px) and (min-width: 540px) {
+    .settings-content {
+        flex-basis: 53rem;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
+        grid-template-areas:
+            "title title"
+            "quality profile"
+            "frame profile"
+            "time actions"
+            "sensitivity actions"
+            "heat resume"
+            "desktop resume";
+        column-gap: clamp(15px, 4vw, 44px);
+        row-gap: 8px;
+        align-items: center;
+    }
+    .settings-profile { grid-area: profile; grid-template-columns: clamp(76px, 14vw, 119px) minmax(0, 1fr); margin: 0; }
+    .settings-panel h2 { grid-area: title; margin-bottom: 2px; }
+    .settings-quality { grid-area: quality; }
+    .settings-frame { grid-area: frame; margin: 0; }
+    .settings-time { grid-area: time; }
+    .settings-sensitivity { grid-area: sensitivity; margin: 0; }
+    .settings-actions { grid-area: actions; margin: 0; }
+    .settings-resume { grid-area: resume; }
+    .settings-desktop { grid-area: desktop; }
+    .thermal-note { grid-area: heat; }
+}
+
+#settings-movement-fps { display: block; margin-top: 2px; font-size: 11px; color: #bfcec2; font-weight: 400; font-variant-numeric: tabular-nums; }

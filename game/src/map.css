@@ -1,0 +1,142 @@
+.campus-mini {
+    position: absolute;
+    top: max(12px, calc(env(safe-area-inset-top) + 6px));
+    right: max(14px, calc(env(safe-area-inset-right) + 6px));
+    width: clamp(104px, 14vw, 146px);
+    padding: 3px;
+    color: #f2f4e9;
+    background: rgba(22, 41, 39, .80);
+    border: 1px solid rgba(238, 243, 219, .45);
+    border-radius: 9px;
+    pointer-events: auto;
+    touch-action: manipulation;
+    text-align: left;
+}
+.campus-mini:hover, .campus-mini:focus-visible { background: #263e37; }
+#campus-mini-canvas { display: block; width: 100%; height: auto; aspect-ratio: 2.14; border-radius: 5px; opacity: .89; }
+.campus-mini-caption { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 2px 4px 0; font-size: 11px; line-height: 16px; }
+.campus-mini-caption #place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.campus-mini-expand { flex: none; width: 13px; height: 13px; }
+.campus-atlas {
+    position: absolute;
+    inset: 0;
+    z-index: 12;
+    display: grid;
+    place-items: center;
+    padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    background: rgba(12, 25, 23, .65);
+    color: #f1f3e9;
+    pointer-events: auto;
+    overscroll-behavior: contain;
+}
+.campus-atlas-card {
+    width: min(100%, 1020px);
+    max-height: 100%;
+    min-height: 0;
+    overflow: auto;
+    padding: clamp(14px, 2.75vw, 30px);
+    border: 1px solid #6b7e70;
+    border-radius: 16px;
+    background: #223932;
+    box-shadow: 0 16px 58px #08151059;
+}
+.campus-atlas-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: clamp(12px, 2.7vh, 22px); }
+.campus-atlas h2, .campus-atlas h3, .campus-atlas p { margin: 0; }
+.campus-atlas h2 { font-size: clamp(20px, 2.5vw, 29px); font-weight: 650; line-height: 1.18; }
+.campus-atlas h3 { font-size: 14px; line-height: 1.5; font-weight: 650; margin-bottom: 9px; color: #e6edde; }
+.campus-atlas-header p { margin-top: 5px; line-height: 1.3; font-size: 12px; color: #c2d0c2; }
+#campus-map-close, .campus-atlas-destination {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 44px;
+    border: 1px solid #61756a;
+    border-radius: 8px;
+    background: #304940;
+    color: #f3f4e7;
+    touch-action: manipulation;
+}
+#campus-map-close { padding: 0 13px; flex: none; font-size: 13px; }
+#campus-map-close span { color: #dcead4; font-size: 19px; font-weight: 400; }
+.campus-atlas-body { display: grid; grid-template-columns: minmax(0, 1fr) clamp(130px, 17vw, 180px); gap: clamp(13px, 2vw, 25px); align-items: center; }
+.campus-atlas-paper {
+    position: relative;
+    min-width: 0;
+    height: clamp(238px, 48vw, 505px);
+    border-radius: 11px;
+    background: #d7e0d4;
+    overflow: hidden;
+    isolation: isolate;
+}
+#campus-atlas-canvas, .campus-atlas-pins { position: absolute; inset: 0; width: 100%; height: 100%; }
+.campus-atlas-pins { pointer-events: none; }
+.campus-map-north, .campus-map-player-key {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    color: #244138;
+    background: #f6f7e9e8;
+    font-size: 11px;
+    line-height: 1.25;
+    pointer-events: none;
+}
+.campus-map-north { top: 7px; right: 7px; font-weight: 680; }
+.campus-map-player-key { bottom: 7px; left: 7px; }
+.campus-map-player-key i { display: inline-block; width: 11px; height: 13px; background: #b24d18; clip-path: polygon(50% 0, 100% 100%, 50% 76%, 0 100%); }
+.campus-atlas-pin {
+    position: absolute;
+    transform: translate(-50%, -100%);
+    display: grid;
+    justify-items: center;
+    align-content: end;
+    padding: 0;
+    width: 42px;
+    height: 43px;
+    border: 0;
+    border-radius: 20px;
+    background: transparent;
+    pointer-events: auto;
+    touch-action: manipulation;
+}
+.campus-atlas-pin::after { content: ""; height: 6px; width: 2px; background: #1c4b43; }
+.campus-atlas-pin span, .campus-atlas-destination b {
+    display: grid;
+    place-items: center;
+    width: 23px;
+    height: 23px;
+    line-height: 1;
+    border-radius: 50%;
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.campus-atlas-pin span { background: #20594d; color: #fffceb; border: 2px solid #fffbed; box-shadow: 0 1px 3px #294d4866; }
+.campus-atlas-list { display: grid; gap: 6px; }
+.campus-atlas-destination { width: 100%; padding: 5px 10px; font-size: 14px; text-align: left; }
+.campus-atlas-destination b { background: #d7e8cd; color: #1c4439; flex: none; }
+.campus-atlas-destination small { display: block; margin-top: 2px; color: #ceddcc; font-size: 10px; line-height: 1.25; }
+.campus-atlas-destination:hover, .campus-atlas-destination:focus-visible, #campus-map-close:hover { background: #426154; }
+.campus-atlas-pin:is(:hover,:focus-visible) span { background: #397665; }
+#campus-map-message { margin-top: 7px; color: #ffdb9d; font-size: 12px; }
+@media (max-width: 620px) and (orientation: portrait) {
+    .campus-atlas-body { grid-template-columns: 1fr; gap: 17px; }
+    .campus-atlas-paper { height: clamp(190px, 54vw, 325px); }
+    .campus-atlas-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .campus-atlas-pin { width: 30px; }
+}
+@media (max-height: 550px) and (orientation: landscape) {
+    .campus-atlas-card { padding: 11px 15px; }
+    .campus-atlas-header { margin-bottom: 8px; }
+    .campus-atlas-paper { height: clamp(165px, 68vh, 340px); }
+    .campus-atlas-body { grid-template-columns: minmax(0, 1fr) clamp(128px, 19vw, 165px); }
+    .campus-atlas-list { gap: 3px; }
+    .campus-atlas h3 { margin-bottom: 4px; }
+    .campus-atlas-destination { min-height: 40px; }
+}
+@media (max-height: 345px) and (orientation: landscape) {
+    .campus-atlas { padding-block: max(5px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-bottom)); }
+    .campus-atlas-destination { min-height: 35px; }
+}

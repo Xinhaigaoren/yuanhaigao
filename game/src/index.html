@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN" data-intro="brand">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <title>元海高 · 校园探索</title>
+    <style>/* GAME_STYLE */</style>
+</head>
+<body>
+    <main class="game" id="game">
+        <canvas id="scene" aria-label="海林市高级中学第三人称校园场景" tabindex="0"></canvas>
+        <div class="hud" id="hud" hidden>
+            <button class="settings-toggle" id="settings-toggle" type="button" aria-label="游戏设置" title="游戏设置" aria-haspopup="dialog" aria-controls="settings-panel" aria-expanded="false">
+                <span aria-hidden="true">⚙︎</span>
+            </button>
+            <button class="campus-mini" id="campus-map-open" type="button" aria-label="展开校园地图与传送点" aria-controls="campus-map-overlay" aria-haspopup="dialog" aria-expanded="false">
+                <canvas id="campus-mini-canvas" aria-hidden="true"></canvas>
+                <span class="campus-mini-caption"><span id="place">校园</span><svg class="campus-mini-expand" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4"/></svg></span>
+            </button>
+            <button class="door-prompt" id="door-prompt" type="button" hidden>
+                <kbd aria-hidden="true">E</kbd><span id="door-action">开门</span><span class="door-name" id="door-name"></span>
+            </button>
+            <div class="thermal-pause" id="thermal-pause" role="status" hidden>
+                <strong>温控暂停中</strong>
+                <span>手机降温稳定后，会从当前位置继续。</span>
+            </div>
+            <div class="touch-controls" role="group" aria-label="触屏操作">
+                <div class="joystick" id="joystick" role="group" aria-label="移动摇杆"><span id="joystick-thumb"></span></div>
+                <button class="thumb-button" id="touch-run" type="button" aria-label="跑步" aria-pressed="false">
+                    <svg class="action-glyph" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+                        <circle cx="21.5" cy="5.5" r="3" fill="currentColor" stroke="none"/>
+                        <path d="m9 12 5.5-3 4.5 2.5 3.5 4.5H28M18.5 12l-4 6.5 6 3-1 7M14.5 18.5l-3.5 5-6 2"/>
+                        <path class="run-trail" d="M3 11h3.5M2 15h5"/>
+                    </svg>
+                    <svg class="run-check" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+                        <path d="m3.4 7.1 2.2 2.2 4.8-5"/>
+                    </svg>
+                </button>
+                <button class="thumb-button" id="touch-jump" type="button" aria-label="跳跃">
+                    <svg class="action-glyph" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+                        <circle cx="13.4" cy="7" r="2.8" fill="currentColor" stroke="none"/>
+                        <path d="m4.5 12.5 5.5 1.2 5.8-2.5 4-5.5M12.1 13l2.2 5.8 6.2-2 3.1 3.8M14.3 18.8l-4.4 4.4-5.2-1.8M4 28h14"/>
+                        <path d="M26.6 12.5v-9m-3 3 3-3 3 3"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+        <section id="intro" aria-label="元海高启动画面">
+            <div id="intro-brand" class="intro-mark"><!-- INTRO_BRAND --></div>
+            <div id="intro-game" class="intro-mark"><!-- INTRO_GAME --></div>
+            <div id="intro-error" role="alert" hidden>
+                <h1>校园未能打开</h1>
+                <p id="intro-reason"></p>
+                <button id="intro-retry" type="button">重新打开</button>
+            </div>
+        </section>
+        <dialog class="settings-panel" id="settings-panel" aria-labelledby="settings-title">
+            <div class="settings-page">
+                <div class="settings-content">
+                    <h2 id="settings-title">游戏设置</h2>
+                    <section class="settings-profile" aria-label="我的角色">
+                        <canvas id="profile-preview" width="240" height="280" role="img" aria-label="校服角色正面预览"></canvas>
+                        <div class="profile-fields">
+                            <label class="profile-nickname" for="settings-nickname">
+                                <span>角色昵称 <small id="nickname-limit">最多 12 个字</small></span>
+                                <input type="text" id="settings-nickname" dir="auto" autocomplete="off" enterkeyhint="done" spellcheck="false" aria-describedby="nickname-limit">
+                            </label>
+                            <fieldset class="profile-colors">
+                                <legend>校徽颜色</legend>
+                                <div class="settings-options">
+                                    <label><input type="radio" name="badge-color" value="red"><span>红</span></label>
+                                    <label><input type="radio" name="badge-color" value="green"><span>绿</span></label>
+                                    <label><input type="radio" name="badge-color" value="blue" checked><span>蓝</span></label>
+                                </div>
+                            </fieldset>
+                        </div>
+                    </section>
+                    <fieldset class="settings-quality">
+                        <legend>画质</legend>
+                        <div class="settings-options">
+                            <label><input type="radio" name="game-quality" value="clear" checked><span>清晰</span></label>
+                            <label><input type="radio" name="game-quality" value="balanced"><span>均衡</span></label>
+                            <label><input type="radio" name="game-quality" value="power"><span>省电</span></label>
+                        </div>
+                        <div id="settings-render-size" role="status"></div>
+                    </fieldset>
+                    <label class="settings-frame">
+                        <span>帧率上限<small id="settings-movement-fps" hidden></small></span>
+                        <select id="settings-frame-limit">
+                            <option value="auto" selected>自适应（30–60 帧）</option>
+                            <option value="24">24 帧</option>
+                            <option value="30">30 帧</option>
+                            <option value="60">60 帧（更耗电）</option>
+                        </select>
+                    </label>
+                    <label class="settings-frame settings-time"><span id="settings-time-label">校园时间</span>
+                        <select id="settings-time" aria-labelledby="settings-time-label">
+                            <option value="day">白天</option>
+                            <option value="night">夜晚</option>
+                            <option value="cycle">日夜轮换</option>
+                        </select>
+                    </label>
+                    <div class="settings-sensitivity">
+                        <label for="settings-look-sensitivity">镜头灵敏度</label>
+                        <span id="settings-sensitivity-value" aria-hidden="true">100%</span>
+                        <input id="settings-look-sensitivity" type="range" min="50" max="200" step="5" value="100" aria-valuetext="100%">
+                    </div>
+                    <p id="thermal-note" class="thermal-note" role="status" hidden></p>
+                    <div class="settings-actions">
+                        <button id="settings-reset" type="button">返回起点</button>
+                        <a class="feedback" href="https://v.wjx.cn/vm/PUKctDh.aspx#" rel="noopener noreferrer">内测反馈<span aria-hidden="true">↗</span></a>
+                    </div>
+                    <div class="settings-desktop" id="settings-desktop">
+                        <button id="lock" type="button">锁定鼠标</button>
+                        <p>WASD 移动，Shift 奔跑，空格跳跃，E 开关门。</p>
+                    </div>
+                    <button class="settings-resume" id="settings-resume" type="button">返回游戏</button>
+                </div>
+            </div>
+        </dialog>
+        <section class="campus-atlas" id="campus-map-overlay" role="dialog" aria-modal="true" aria-labelledby="campus-map-title" hidden>
+            <div class="campus-atlas-card">
+                <header class="campus-atlas-header">
+                    <div><h2 id="campus-map-title">校园地图</h2><p>当前位置 · <span id="campus-map-location">校园</span></p></div>
+                    <button type="button" id="campus-map-close" aria-label="关闭地图，返回探索">返回探索 <span aria-hidden="true">×</span></button>
+                </header>
+                <div class="campus-atlas-body">
+                    <div class="campus-atlas-paper">
+                        <canvas id="campus-atlas-canvas" aria-label="校园楼体、道路、运动场和角色朝向"></canvas>
+                        <div class="campus-atlas-pins" id="campus-map-pins"></div>
+                        <span class="campus-map-north" aria-hidden="true">↑ 北</span>
+                        <span class="campus-map-player-key"><i aria-hidden="true"></i> 我的位置</span>
+                    </div>
+                    <div class="campus-atlas-destinations">
+                        <h3>点选地点传送</h3>
+                        <div class="campus-atlas-list" id="campus-map-list"></div>
+                        <p id="campus-map-message" role="status" hidden></p>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+    <noscript>请启用 JavaScript 后打开元海高。</noscript>
+    <!-- GAME_ASSETS -->
+    <script>/* GAME_SCRIPT */</script>
+</body>
+</html>

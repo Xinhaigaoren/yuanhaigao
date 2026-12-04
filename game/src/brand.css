@@ -1,0 +1,81 @@
+/* The two marks occupy the same optical center and retain their original aspect ratio. */
+#intro {
+    --intro-paper: #B02930;
+    --intro-ink: #FFF7EC;
+    --intro-accent: #FF6F6F;
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    padding: max(env(safe-area-inset-top), 15px) max(env(safe-area-inset-right), 16px)
+        max(env(safe-area-inset-bottom), 15px) max(env(safe-area-inset-left), 16px);
+    background: var(--intro-paper);
+    color: var(--intro-ink);
+    user-select: none;
+    touch-action: manipulation;
+    opacity: 1;
+    isolation: isolate;
+}
+.intro-mark {
+    grid-area: 1/1;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    max-width: 100%;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 160ms ease, visibility 0s linear 160ms;
+}
+#intro-brand > :is(img, svg) {
+    display: block;
+    width: min(65vh, 74vw, 350px);
+    max-height: none;
+    height: auto;
+    object-fit: contain;
+}
+/* The source carries decorative bands up to the JPEG boundary. Let those
+   edges fade into its original sampled background without obscuring the seal. */
+#intro-brand img {
+    --soften-left-right: linear-gradient(to right, transparent, #000 11%, #000 89%, transparent);
+    --soften-top-bottom: linear-gradient(to bottom, transparent, #000 10%, #000 90%, transparent);
+    -webkit-mask-image: var(--soften-left-right), var(--soften-top-bottom);
+    -webkit-mask-composite: source-in;
+    mask-image: var(--soften-left-right), var(--soften-top-bottom);
+    mask-composite: intersect;
+}
+#intro-game > :is(img, svg) {
+    display: block;
+    height: min(47vh, 197px);
+    max-width: 72vw;
+    width: auto;
+    object-fit: contain;
+}
+html[data-intro="brand"] #intro-brand,
+html[data-intro="game"] #intro-game {
+    opacity: 1;
+    visibility: visible;
+    transition-delay: 0s;
+}
+html[data-intro="done"] #intro { display: none; }
+#intro-error {
+    grid-area: 1/1;
+    max-width: min(36ch, 86vw);
+    text-align: center;
+    color: var(--intro-ink);
+    line-height: 1.65;
+}
+#intro-error button {
+    min-height: 44px;
+    padding: 7px 20px;
+    border: 1px solid var(--intro-ink);
+    background: var(--intro-ink);
+    border-radius: 9px;
+    color: var(--intro-paper);
+    font: inherit;
+}
+@media (prefers-reduced-motion: reduce) {
+    .intro-mark { transition: none; }
+}
+

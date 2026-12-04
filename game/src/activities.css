@@ -1,0 +1,74 @@
+#shot-meter, #activity-result {
+    position:absolute;
+    left:50%;
+    bottom:max(20px,calc(env(safe-area-inset-bottom) + 14px));
+    transform:translateX(-50%);
+    color:#fffbea;
+    background:rgba(27,47,42,.94);
+    border:1px solid #e5eac455;
+    border-radius:12px;
+    padding:8px 15px;
+    font-size:13px;
+    text-align:center;
+    pointer-events:none;
+}
+#shot-meter { width:176px; }
+#shot-meter i {
+    display:block;
+    position:relative;
+    height:8px;
+    margin:7px 2px 1px;
+    border-radius:8px;
+    background:linear-gradient(to right,#91a197 0 37%,#a8dc8a 37% 63%,#91a197 63% 100%);
+}
+#shot-meter b {
+    position:absolute;
+    top:-3px;
+    width:4px;
+    height:14px;
+    transform:translateX(-50%);
+    background:#fffbea;
+    border:1px solid #414d3b;
+    border-radius:2px;
+}
+.hud.cooling #shot-meter, .hud.cooling #activity-result { display:none; }
+#activity-board {
+    width:min(440px,calc(100vw - 28px));
+    max-height:90dvh;
+    padding:clamp(14px,4vw,24px);
+    border:1px solid #b9ccad;
+    border-radius:14px;
+    background:#253e36;
+    color:#fffbeb;
+}
+#activity-board::backdrop { background:rgba(12,25,22,.65); }
+#activity-board form { display:grid; gap:10px; }
+#activity-board label { font-size:19px; font-weight:650; }
+#board-note {
+    width:100%;
+    border:1px solid #9caf9c;
+    border-radius:7px;
+    padding:11px 12px;
+    color:#fffbe9;
+    background:#1c342c;
+    font:inherit;
+    font-size:16px;
+}
+#board-note::placeholder { color:#b8c7b9; }
+#board-help { margin:0; color:#c6d3c5; font-size:13px; }
+.board-actions { display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
+.board-actions button {
+    min-height:42px;
+    padding:7px 12px;
+    border:1px solid #a1b39b;
+    border-radius:7px;
+    color:#fffbe9;
+    background:transparent;
+}
+.board-actions #board-erase { margin-right:auto; }
+.board-actions button:disabled { opacity:.42; }
+.board-actions #board-save { color:#223a2d; background:#dce8bd; font-weight:650; }
+@media (max-height:360px) {
+    #activity-board { padding:10px 14px; }
+    #activity-board form { gap:6px; }
+}

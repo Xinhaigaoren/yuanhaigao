@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="CampusTheme" parent="@style/CampusBaseTheme">
+        <item name="android:windowSplashScreenBackground">@color/intro_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/startup_neutral</item>
+    </style>
+</resources>

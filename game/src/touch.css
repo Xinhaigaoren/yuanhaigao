@@ -1,0 +1,115 @@
+html[data-touch="true"] .hud {
+    --stick-size: clamp(88px, 23vmin, 114px);
+    --thumb-inset: clamp(66px, 14vw, 142px);
+    --thumb-height: calc(env(safe-area-inset-bottom, 0px) + clamp(64px, 20vh, 142px));
+    --shoulder-rise: clamp(67px, 17.5vmin, 88px);
+    --pad-color: rgba(25, 47, 43, .82);
+    --pad-border: 1px solid rgba(238, 246, 223, .62);
+}
+html[data-touch="true"] .touch-controls {
+    display: block;
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+html[data-touch="true"] .hud .controls, html[data-touch="true"] .door-prompt kbd { display: none; }
+html[data-touch="true"] .joystick, html[data-touch="true"] .thumb-button, html[data-touch="true"] .door-prompt {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    pointer-events: auto;
+}
+html[data-touch="true"] .joystick {
+    left: calc(env(safe-area-inset-left, 0px) + var(--thumb-inset));
+    bottom: var(--thumb-height);
+    transform: translate(-50%, 50%);
+    width: var(--stick-size);
+    height: var(--stick-size);
+    border: var(--pad-border);
+    background: rgba(25, 47, 43, .42);
+}
+html[data-touch="true"] #joystick-thumb {
+    width: 41%;
+    height: 41%;
+    background: rgba(239, 246, 223, .82);
+    border-color: rgba(255, 255, 255, .9);
+    box-shadow: 0 2px 7px #152b2555;
+}
+html[data-touch="true"] .thumb-button {
+    position: absolute;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    margin: 0;
+    padding: 0;
+    min-height: 46px;
+    border: var(--pad-border);
+    background: var(--pad-color);
+    border-radius: 999px;
+    color: #fbfeef;
+    font-size: 14px;
+    line-height: 1.15;
+    font-weight: 650;
+    box-shadow: 0 2px 8px #142c2538;
+}
+html[data-touch="true"] .thumb-button[data-held], html[data-touch="true"] .door-prompt[data-held] { background: #46665a; }
+html[data-touch="true"] .thumb-button svg {
+    pointer-events: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+html[data-touch="true"] .action-glyph { display: block; width: 30px; height: 30px; }
+html[data-touch="true"] .run-trail { stroke-width: 1.6; }
+html[data-touch="true"] #touch-run {
+    top: calc(var(--tool-top) + var(--tool-size) + 6px);
+    left: var(--tool-left);
+    width: var(--tool-size);
+    height: var(--tool-size);
+    border-radius: 13px;
+}
+html[data-touch="true"] #touch-run .run-check {
+    display: none;
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    color: #fff;
+    background: #365446;
+    stroke-width: 1.7;
+}
+html[data-touch="true"] #touch-run[aria-pressed="true"] { background: #dcebc5; color: #263e31; border-color: #f0f6e2; }
+html[data-touch="true"] #touch-run[aria-pressed="true"] .run-check { display: block; }
+html[data-touch="true"] #touch-jump {
+    width: 60px;
+    height: 60px;
+    right: calc(env(safe-area-inset-right, 0px) + var(--thumb-inset));
+    bottom: var(--thumb-height);
+    transform: translate(50%, 50%);
+}
+html[data-touch="true"] #touch-jump .action-glyph { width: 34px; height: 34px; }
+html[data-touch="true"] .hud .door-prompt {
+    left: auto;
+    right: calc(env(safe-area-inset-right, 0px) + var(--thumb-inset) + 20px);
+    bottom: calc(var(--thumb-height) + var(--shoulder-rise));
+    transform: translate(50%, 50%);
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 1px;
+    width: clamp(86px, 13vw, 115px);
+    min-height: 46px;
+    padding: 4px 7px;
+    border-radius: 14px;
+    line-height: 1.25;
+    background: var(--pad-color);
+    border: var(--pad-border);
+}
+html[data-touch="true"] .hud .door-prompt:disabled { opacity: .85; }
+html[data-touch="true"] .door-prompt .door-name { display: block; max-width: 100%; font-size: 10px; }

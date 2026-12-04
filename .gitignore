@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.apk
+*.idsig
+*.blend1
+android/build/
+android/app/build/
+local.properties

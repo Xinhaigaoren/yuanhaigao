@@ -1,0 +1,210 @@
+export function createLanInterface(actions) {
+    const byId = id => document.getElementById(id);
+    const game = byId('game'), hud = byId('hud');
+    const roomButton = document.createElement('button');
+    roomButton.type = 'button';
+    roomButton.id = 'settings-lan';
+    roomButton.textContent = '局域网房间';
+    roomButton.setAttribute('aria-haspopup', 'dialog');
+    byId('settings-panel').querySelector('.settings-actions').prepend(roomButton);
+    const soloButton = document.createElement('button');
+    soloButton.type = 'button'; soloButton.id = 'settings-solo-commands';
+    soloButton.textContent = '单机指令';
+    soloButton.setAttribute('aria-haspopup', 'dialog');
+    roomButton.after(soloButton);
+    const chatButton = document.createElement('button');
+    chatButton.type = 'button';
+    chatButton.id = 'lan-chat-open';
+    chatButton.hidden = true;
+    chatButton.setAttribute('aria-label', '房间聊天');
+    chatButton.setAttribute('aria-haspopup', 'dialog');
+    chatButton.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h6"/></svg><span hidden></span>';
+    const unreadBadge = chatButton.querySelector('span');
+    const toast = document.createElement('div');
+    toast.id = 'lan-toast';
+    toast.setAttribute('role', 'status');
+    toast.hidden = true;
+    hud.append(chatButton, toast);
+
+    const room = document.createElement('dialog'), chat = document.createElement('dialog');
+    room.id = 'lan-room'; chat.id = 'lan-chat';
+    room.className = chat.className = 'lan-dialog';
+    room.setAttribute('aria-labelledby', 'lan-room-title');
+    chat.setAttribute('aria-labelledby', 'lan-chat-title');
+    room.innerHTML = `<div class="lan-inner">
+      <header><h2 id="lan-room-title">局域网房间</h2><button id="lan-room-back" type="button">返回校园</button></header>
+      <p id="lan-room-status" role="status"></p>
+      <form id="lan-entry">
+        <label for="lan-address">房主地址</label>
+        <div class="lan-line"><input id="lan-address" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="例如 192.168.1.8:18761"><button id="lan-join" class="lan-primary" type="submit">加入房间</button></div>
+        <button id="lan-host" type="button" hidden>在本机创建房间</button>
+      </form>
+      <section id="lan-inside" hidden>
+        <div id="lan-share"><label for="lan-invite">邀请同一 Wi-Fi 的玩家</label>
+        <div class="lan-line"><input id="lan-invite" readonly><button id="lan-copy" type="button">复制地址</button></div></div>
+        <p id="lan-loopback" hidden>请把电脑开服窗口显示的局域网玩家地址发给同学。</p>
+        <h3>房间成员 <span id="lan-count"></span></h3><ul id="lan-people"></ul>
+        <div class="lan-actions"><button id="lan-leave" type="button">离开房间</button><button id="lan-room-chat" class="lan-primary" type="button">去聊天</button></div>
+      </section>
+    </div>`;
+    chat.innerHTML = `<div class="lan-inner">
+      <header><h2 id="lan-chat-title">房间聊天</h2><div><button id="lan-chat-room" type="button">房间成员</button> <button id="lan-chat-back" type="button">返回校园</button></div></header>
+      <ol id="lan-messages" role="log" aria-live="polite" aria-label="聊天记录"></ol>
+      <form id="lan-compose"><label id="lan-input-label" class="lan-sr" for="lan-text">聊天内容</label><div class="lan-line"><input id="lan-text" type="text" enterkeyhint="send" autocomplete="off" maxlength="640" placeholder="和同学说句话"><button id="lan-send" type="button" class="lan-primary">发送</button></div></form>
+      <div id="lan-commands" hidden><div id="lan-give-choices" aria-label="填写领物指令">
+        <button id="lan-give-sparkler" type="button">填写烟花棒指令</button><button id="lan-give-box" type="button">填写烟花箱指令</button>
+      </div><p id="lan-command-help"></p></div>
+    </div>`;
+    game.append(room, chat);
+    const address = byId('lan-address'), invite = byId('lan-invite'), input = byId('lan-text');
+    const messages = byId('lan-messages');
+    let panel = null, unread = 0, logOwner = null, connectionName = '', toastTimer = 0;
+    let composing = false, confirmedAt = -Infinity, sending = false;
+    function request(panel) { actions.open(panel); }
+    roomButton.onclick = () => request('room');
+    soloButton.onclick = () => request('chat');
+    chatButton.onclick = () => request('chat');
+    byId('lan-room-back').onclick = byId('lan-chat-back').onclick = () => request(null);
+    byId('lan-room-chat').onclick = () => request('chat');
+    byId('lan-chat-room').onclick = () => request('room');
+    byId('lan-host').onclick = () => actions.join(true);
+    byId('lan-entry').onsubmit = event => { event.preventDefault(); actions.join(false, address.value); };
+    byId('lan-leave').onclick = () => actions.leave();
+    function fillGive(item) {
+        input.value = '/give @s ' + item + (item === 'firework_box' ? ' 1' : '');
+        input.focus({preventScroll:true});
+        input.setSelectionRange(input.value.length, input.value.length);
+    }
+    byId('lan-give-sparkler').onclick = () => fillGive('sparkler');
+    byId('lan-give-box').onclick = () => fillGive('firework_box');
+    function notify(text) {
+        if (!text) return;
+        if (panel === 'room') { byId('lan-room-status').textContent = text; return; }
+        if (panel === 'chat') { append([{kind:'private', text}]); return; }
+        clearTimeout(toastTimer);
+        toast.textContent = text; toast.hidden = false;
+        toastTimer = setTimeout(() => { toast.hidden = true; }, 4500);
+    }
+    byId('lan-copy').onclick = async () => {
+        try {
+            if (!navigator.clipboard?.writeText) throw Error();
+            await navigator.clipboard.writeText(invite.value);
+            notify('邀请地址已复制');
+        } catch {
+            invite.focus(); invite.select();
+            let copied = false;
+            try { copied = document.execCommand('copy'); } catch { /* The address stays selected. */ }
+            notify(copied ? '邀请地址已复制' : '已选中邀请地址，可以长按复制。');
+        }
+    };
+    function updateUnread() {
+        unreadBadge.textContent = unread > 99 ? '99+' : String(unread);
+        unreadBadge.hidden = !unread;
+        chatButton.setAttribute('aria-label', unread ? '房间聊天，' + unread + ' 条未读' : '房间聊天');
+    }
+    function append(items) {
+        if (!items?.length) return;
+        const follow = panel !== 'chat' || messages.scrollHeight - messages.clientHeight - messages.scrollTop < 38;
+        const additions = document.createDocumentFragment();
+        for (const item of items) {
+            const row = document.createElement('li');
+            if (item.kind === 'chat') {
+                const who = document.createElement('b');
+                who.textContent = item.nickname;
+                row.append(who, document.createTextNode('　' + item.text));
+                if (panel !== 'chat' && String(item.id) !== logOwner) unread++;
+            } else {
+                row.className = 'lan-notice';
+                row.textContent = item.text;
+            }
+            additions.append(row);
+        }
+        messages.append(additions);
+        while (messages.childElementCount > 120) messages.firstElementChild.remove();
+        if (follow) messages.scrollTop = messages.scrollHeight;
+        updateUnread();
+    }
+    async function send() {
+        const original = input.value, text = original.trim();
+        if (!text || sending) return;
+        if (Array.from(text).length > 160) { notify('每条消息最多 160 个字。'); return; }
+        sending = true; byId('lan-send').disabled = true;
+        try {
+            if (await actions.say(text) && input.value === original) input.value = '';
+        } finally {
+            sending = false; byId('lan-send').disabled = false;
+        }
+    }
+    byId('lan-send').onclick = send;
+    input.addEventListener('compositionstart', () => { composing = true; });
+    input.addEventListener('compositionend', () => { composing = false; confirmedAt = performance.now(); });
+    input.addEventListener('keydown', event => {
+        if (event.isComposing || event.keyCode === 229) confirmedAt = performance.now();
+    });
+    byId('lan-compose').onsubmit = event => {
+        event.preventDefault();
+        if (!composing && performance.now() - confirmedAt > 80) send();
+    };
+    for (const dialog of [room, chat]) dialog.addEventListener('cancel', event => { event.preventDefault(); request(null); });
+    function setOpen(next) {
+        if (next !== 'room' && next !== 'chat') next = null;
+        if (next === panel) return;
+        panel = next;
+        if (room.open && next !== 'room') room.close();
+        if (chat.open && next !== 'chat') chat.close();
+        if (next === 'room') {
+            room.showModal();
+            byId('lan-room-status').textContent = connectionName;
+        } else if (next === 'chat') {
+            chat.showModal();
+            unread = 0; updateUnread();
+            messages.scrollTop = messages.scrollHeight;
+            input.focus({preventScroll:true});
+        }
+    }
+    return {append, notify, setOpen,
+        setAddress(value) { address.value = value; },
+        primeCommand() { if (!input.value) input.value = '/'; },
+        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported}) {
+            const joined = phase === 'joined' || phase === 'retry';
+            const busy = phase === 'joining' || phase === 'leaving';
+            const solo = phase === 'offline';
+            connectionName = status;
+            byId('lan-room-status').textContent = status;
+            byId('lan-entry').hidden = joined;
+            byId('lan-inside').hidden = !joined;
+            byId('lan-host').hidden = !native;
+            byId('lan-host').disabled = busy || !hostBridge;
+            byId('lan-join').disabled = busy || (native && !hostBridge);
+            address.disabled = busy;
+            invite.value = url ? url + '/?join=1' : '';
+            byId('lan-share').hidden = !url; byId('lan-loopback').hidden = !!url;
+            byId('lan-leave').textContent = hosting ? '关闭房间' : '离开房间';
+            soloButton.hidden = !solo;
+            byId('lan-chat-title').textContent = solo ? '单机指令' : '房间聊天';
+            byId('lan-chat-room').hidden = solo;
+            input.placeholder = solo ? '输入 /give 指令领取道具' : '和同学说句话';
+            byId('lan-input-label').textContent = solo ? '单机指令' : '聊天内容';
+            byId('lan-commands').hidden = !(solo || (joined && admin));
+            byId('lan-give-choices').hidden = !solo && !itemsSupported;
+            byId('lan-command-help').textContent = solo ? '填好后点发送。/help 查看用法。' :
+                itemsSupported ? '把 @s 换成玩家编号可以赠送道具。/help 查看房主指令。' : '/help 查看房主指令。领用烟花需要房主更新到 2.2。';
+            chatButton.hidden = !joined;
+            if (String(id ?? '') !== (logOwner ?? '')) {
+                logOwner = id == null ? null : String(id);
+                messages.replaceChildren(); input.value = ''; unread = 0; updateUnread();
+            }
+            if (busy && panel === 'chat') request('room');
+        },
+        people(players, myId) {
+            const list = byId('lan-people'), items = document.createDocumentFragment();
+            for (const player of players) {
+                const row = document.createElement('li');
+                row.textContent = '#' + player.id + ' ' + player.nickname +
+                    (String(myId) === String(player.id) ? '（我）' : '') + (player.admin ? ' · 房主' : '');
+                items.append(row);
+            }
+            list.replaceChildren(items);
+            byId('lan-count').textContent = '(' + players.length + ')';
+        }};
+}

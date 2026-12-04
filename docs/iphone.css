@@ -1,0 +1,10 @@
+@supports (height: 100dvh) {
+    html, body { height: 100dvh; }
+}
+.iphone-install { margin-top: 14px; color: var(--muted); font-size: 13px; }
+.iphone-install h3 { color: #f6f4e7; font-size: 15px; margin: 0 0 7px; }
+.iphone-install p { margin: 7px 0; line-height: 1.6; }
+.iphone-install button {
+    color: #f6f4e7; background: #30483a; border: 1px solid var(--line);
+    border-radius: 8px; min-height: 44px; padding: 8px 14px;
+}

@@ -5,6 +5,7 @@
 ## 目录
 
 - `docs/index.html` 为完整离线网页版，也是 GitHub Pages 的发布入口。
+- `docs/` 已加入 iPhone 主屏幕安装与离线缓存，安装说明见 [iPhone 说明](webapp/README_iPhone.md)。
 - `game/` 为网页源码、碰撞数据和 Three.js 依赖。
 - `android/` 为 Android 应用与局域网服务源码及游戏资产。
 - `desktop/` 为电脑局域网房间源码。
@@ -22,5 +23,7 @@ Pages 网页可直接单机游玩。局域网服务运行在 Android 应用或�
 直接用浏览器打开 `docs/index.html` 即可单机游玩。重新编译网页和 Android 的操作参见 [Android 说明](README_Android.md)，电脑开房参见 [电脑房间说明](desktop/README.md)。构建脚本需要 Python、esbuild，Android 还需要对应 SDK 和 Java 环境。签名密钥由维护者单独保存。
 
 更新源码后应重新生成离线网页并更新 `docs/index.html`，再提交发布。
+
+生成 iPhone 主屏幕版时运行 `py -3.12 tools/build_iphone.py --source /path/to/YuanHaiGao_Explore.html --output docs`，将生成的全部文件一起发布。
 
 Three.js 的许可证位于 `game/vendor/three/LICENSE`。

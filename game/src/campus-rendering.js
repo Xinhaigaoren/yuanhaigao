@@ -44,6 +44,8 @@ export function batchCampusColours(campus) {
             const inputs = members.map(mesh => {
                 const original = mesh.geometry, input = new THREE.BufferGeometry();
                 input.setIndex(original.index);
+                // Retain the pre-batch seasonal part mask as well as position /
+                // normals: shade 0 trunks must not inherit a merged leaf tint.
                 for (const [name, attribute] of Object.entries(original.attributes)) input.setAttribute(name, attribute);
                 const color = mesh.material.color;
                 const data = new Float32Array(3 * original.attributes.position.count);

@@ -6,6 +6,8 @@ import { createDayClock, createCampusNight } from './daylight-cycle.js';
 import { createNameplate } from './profile.js';
 import { createRemotePlayers } from './remote-players.js';
 import { createFireworkRenderer } from './firework-renderer.js';
+import { createFireworkAudio } from './firework-audio.js';
+import { prepareSeasonAttributes, createCampusSeasons } from './season-weather.js';
 import { isFireworkBox } from './firework-items.js';
 import { createProfilePreview } from './profile-preview.js';
 import { batchCampusColours, createCampusRendering } from './campus-rendering.js';
@@ -169,7 +171,7 @@ function courtyardDaylight(scene, model, sun) {
     }};
 }
 
-export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, setStatus = () => {}) {
+export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, setStatus = () => {}, environment = {}) {
     const touchDisplay = window.matchMedia('(pointer: coarse)').matches;
     const renderer = new THREE.WebGLRenderer({canvas, antialias: true, alpha: false, powerPreference: 'high-performance'});
     renderer.debug.shaderErrorsOnly = true;
@@ -215,6 +217,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         if (mesh.material?.map) campusTextures.add(mesh.material.map);
         if (mesh.material?.normalMap) campusTextures.add(mesh.material.normalMap);
     });
+    prepareSeasonAttributes(campus.scene);
     if (campus.animations.length === 0) batchCampusColours(campus.scene);
     scene.add(campus.scene);
     // Bounds and render batches below need the authored world transforms.
@@ -223,12 +226,16 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
     }
     const dayClock = createDayClock();
     const applyNight = createCampusNight(scene, campus.scene, sky, sun, fill);
+    const seasons = createCampusSeasons({scene, model:campus.scene, camera, renderer,
+        world:environment.world || {}, plan:environment.plan || {}});
     setStatus('正在为蓝白校服角色加载动作…');
     const studentBuffer = await loadStudentBuffer();
     const student = await loader.parseAsync(studentBuffer, '');
     const shell = student.scene.getObjectByName('Student');
     const remotePlayers = createRemotePlayers(scene, camera, shell, shell.material, student.animations);
     const fireworks = createFireworkRenderer(scene,camera);
+    const fireworkAudio = createFireworkAudio({target:document});
+    fireworkAudio.setActive(false);
     const gripBone = shell.skeleton.bones.findIndex(bone => bone.name === 'Shell');
     const gripTransform = new THREE.Matrix4();
     let heldItem = 'none';
@@ -350,9 +357,19 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         camera,
         stats,
         setHeldItem(item) { heldItem = item === 'sparkler' || isFireworkBox(item) ? item : 'none'; },
-        setFireworkBoxes:fireworks.setBoxes,
+        setFireworkBoxes(list, offset = 0) {
+            fireworks.setBoxes(list, offset);
+            fireworkAudio.setBoxes(list, offset);
+        },
         getFireworkRefreshMs:fireworks.refreshMs,
         getFireworkStats:fireworks.stats,
+        setFireworkVolume:volume => fireworkAudio.setVolume(volume),
+        setEffectsActive:active => fireworkAudio.setActive(active),
+        getFireworkAudioStats:() => fireworkAudio.stats?.() || null,
+        setClimate:(preference, offset = 0) => seasons.setClimate(preference, offset),
+        getClimateState:() => seasons.getState(),
+        getWeatherRefreshMs:() => seasons.refreshMs(),
+        getSnowStats:() => seasons.stats(),
         getQuality: () => quality,
         setLocalDayMode:dayClock.setLocalDayMode, setRoomDayMode:dayClock.setRoomDayMode,
         clearRoomDayMode:dayClock.clearRoomDayMode, getDayMode:dayClock.getDayMode,
@@ -428,6 +445,12 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
             }
             remotePlayers.update(player.visible ? player.position : null, nameplate.object, fireworks.held);
             fireworks.finish();
+            // Snow uses the remaining point budget; the established firework
+            // detail and the player's drawing resolution remain independent.
+            seasons.setParticleBudget(Math.max(0, Math.min(600, 3200 - fireworks.stats().particles)));
+            seasons.setDarkness?.(night);
+            seasons.update(Date.now());
+            fireworkAudio.update(camera.position);
             renderer.render(scene, camera);
         },
     };

@@ -150,7 +150,7 @@ final class LanTransport {
 
     Response request(String action, String form) throws IOException {
         if (!("join".equals(action) || "sync".equals(action) || "say".equals(action) ||
-                "leave".equals(action) || "world".equals(action))) throw new IOException("不支持此房间操作。");
+                "leave".equals(action) || "world".equals(action) || "climate".equals(action))) throw new IOException("不支持此房间操作。");
         if (form == null || form.length() > 8192) throw new IOException("房间消息过长。");
         InetSocketAddress address;
         synchronized (this) {

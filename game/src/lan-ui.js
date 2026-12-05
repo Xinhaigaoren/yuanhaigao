@@ -67,6 +67,12 @@ export function createLanInterface(actions) {
           <option value="大">大</option><option value="特大">特大</option>
           <option value="超长" data-long-spec disabled>超长 · 约 3 分钟</option>
         </select></label><button id="lan-give-aerial-fill" type="button">填写礼花指令</button>
+      </div><div id="lan-give-novelty">
+        <label>年节小烟火（标准规格）<select id="lan-give-novelty-item" aria-label="年节小烟火">
+          <option value="窜天猴">窜天猴</option><option value="飞天水母">飞天水母</option>
+          <option value="地面陀螺">地面陀螺</option><option value="七彩转轮">七彩转轮</option>
+          <option value="彩珠筒">彩珠筒</option><option value="鞭炮">鞭炮</option>
+        </select></label><button id="lan-give-novelty-fill" type="button">填写小烟火指令</button>
       </div><p id="lan-command-help"></p></div>
     </div>`;
     game.append(room, chat);
@@ -91,6 +97,7 @@ export function createLanInterface(actions) {
     }
     byId('lan-give-sparkler').onclick = () => fillGive('sparkler');
     byId('lan-give-box').onclick = () => fillGive('firework_box');
+    byId('lan-give-novelty-fill').onclick = () => fillGive(byId('lan-give-novelty-item').value);
     byId('lan-give-aerial-fill').onclick = () => fillGive(byId('lan-give-shape').value,byId('lan-give-size').value);
     let regularSize = '中';
     function syncGiveSize() {
@@ -189,7 +196,7 @@ export function createLanInterface(actions) {
     return {append, notify, setOpen,
         setAddress(value) { address.value = value; },
         primeCommand() { if (!input.value) input.value = '/'; },
-        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported, patternSupported, showSupported, naturalSupported}) {
+        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported, patternSupported, showSupported, naturalSupported, noveltySupported}) {
             const joined = phase === 'joined' || phase === 'retry';
             const busy = phase === 'joining' || phase === 'leaving';
             const solo = phase === 'offline';
@@ -212,6 +219,7 @@ export function createLanInterface(actions) {
             byId('lan-commands').hidden = !(solo || (joined && admin));
             byId('lan-give-choices').hidden = !solo && !itemsSupported;
             byId('lan-give-aerial').hidden = !solo && !aerialSupported;
+            byId('lan-give-novelty').hidden = !solo && !noveltySupported;
             for (const option of byId('lan-give-shape').querySelectorAll('[data-new-pattern]')) {
                 option.disabled = !solo && !patternSupported;
             }

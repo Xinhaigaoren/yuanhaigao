@@ -1,4 +1,4 @@
-import {fireworkItems, fireworkDuration, fireworkItem, isFireworkBox, aerialShapes, canonicalFireworkItem} from './firework-items.js';
+import {fireworkItems, fireworkDuration, fireworkItem, isFireworkBox, aerialShapes, noveltyShapes, canonicalFireworkItem} from './firework-items.js';
 import {crestPaths} from './crest-outline.js';
 
 const key = 'yhg.handItems.v1';
@@ -18,6 +18,12 @@ const icons = {
     brocade:'<path d="M12 3C3 4 1 11 4 20M12 3C6 5 5 13 8 22M12 3v19M12 3c6 2 7 10 4 19M12 3c9 1 11 8 8 17"/>',
     strobe:'<path d="m12 1 1.7 7.3L21 10l-7.3 1.7L12 19l-1.7-7.3L3 10l7.3-1.7ZM4 2v4M2 4h4m13 12v6m-3-3h6"/>',
     fish:'<path d="M3 8c4-8 9 9 16 0m-2-3 3 3-3 3M3 16c4 8 9-9 16 0m-2-3 3 3-3 3"/>',
+    rocket:'<path d="m12 2 4 6v9H8V8Zm0 15v5m-4-8-4 4h4m8-4 4 4h-4M8 9h8"/>',
+    jellyfish:'<path d="M3 11a9 9 0 0 1 18 0ZM6 12c-4 5 5 6 0 10m6-10c-4 5 4 6 0 10m6-10c-4 5 5 6 0 10"/>',
+    groundspinner:'<path d="M20 8a8 8 0 1 0 0 8m0-13v5h-5M6 18l4-4m4-4 4-4"/><circle cx="12" cy="12" r="3"/>',
+    wheel:'<circle cx="12" cy="10" r="7"/><path d="M12 3v14M5 10h14m-12-5 10 10m0-10L7 15m5 2v5m-5 0h10"/>',
+    candle:'<path d="M9 12h6v10H9Zm3-3V2m-5 4 2 2m8-2-2 2"/><circle cx="12" cy="5" r="1.3"/>',
+    crackers:'<path d="M12 2v20M4 5h6v4H4Zm10 2h6v4h-6ZM4 13h6v4H4Zm10 2h6v4h-6Z"/>',
     blessing:'<text x="12" y="17" text-anchor="middle" fill="currentColor" stroke="none" font-size="15" font-weight="700" font-family="system-ui,sans-serif">福</text>',
     medley:'<path d="m7 2 1.5 4.5L13 8l-4.5 1.5L7 14 5.5 9.5 1 8l4.5-1.5ZM17 10l1.4 4.6L23 16l-4.6 1.4L17 22l-1.4-4.6L11 16l4.6-1.4ZM17 2v4m-2-2h4"/>',
     year2027:'<text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.1" font-weight="750" font-family="system-ui,sans-serif">2027</text><path d="M12 2v3M4 4l2 2m12 0 2-2M3 11H1m22 0h-2M5 20l2-2m10 0 2 2"/>',
@@ -48,13 +54,14 @@ function readSolo() {
     try { raw = JSON.parse(localStorage.getItem(key)); } catch { /* Works without storage. */ }
     const boxes = Array.isArray(raw?.boxes) ? raw.boxes.map(migrateBox).filter(box => typeof box?.id === 'string' &&
         [box.x,box.y,box.z,box.litAt].every(Number.isFinite) && box.litAt >= 0 &&
-        (!box.shape || box.shape === 'fountain' || box.shape === 'medley' || aerialShapes.includes(box.shape)) &&
+        (!box.shape || box.shape === 'fountain' || box.shape === 'medley' || aerialShapes.includes(box.shape) || noveltyShapes.includes(box.shape)) &&
         (!box.litAt || box.litAt + fireworkDuration(box) > Date.now())).slice(0,maxBoxes) : [];
     return {inventory:inventory(raw?.inventory), boxes};
 }
 
 function migrateBox(box) {
-    return box?.shape === 'ring' ? {...box,shape:'sphere'} : box;
+    return box?.shape === 'ring' ? {...box,shape:'sphere'} :
+        noveltyShapes.includes(box?.shape) ? {...box,size:'standard'} : box;
 }
 
 export function createHeldItems({controller, engine, sendRoomAction, wake, bindTouchButton}) {
@@ -266,7 +273,7 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
         const quantity = amount === undefined ? 1 : /^\d{1,2}$/.test(amount) ? Number(amount) : 0;
         if (verb?.toLowerCase() !== '/give' || !['@s','@p','1','#1'].includes(target) || (!isFireworkBox(item) && item !== 'sparkler') ||
             quantity<1 || quantity>64 || extra.length || (item==='sparkler' && quantity!==1))
-            return {ok:false,notice:'用法：/give @s 烟花棒，/give @s 祝福礼花 1 特大，或 /give @s 混合礼花 1 超长。普通礼花可选小、中、大、特大；混合礼花固定超长。'};
+            return {ok:false,notice:'用法：/give @s 烟花棒，/give @s 祝福礼花 1 特大，/give @s 混合礼花 1 超长，或 /give @s 飞天水母 1。年节小烟火使用固定标准规格。'};
         const own = solo.inventory;
         if (item === 'sparkler' && own.sparkler) return {ok:true,notice:'你已经有一支永久闪烁的烟花棒。'};
         if (isFireworkBox(item) && boxItems.reduce((sum,box) => sum+own[box],0)+quantity>64)

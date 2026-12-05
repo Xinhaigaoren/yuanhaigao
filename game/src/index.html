@@ -101,10 +101,34 @@
                             <option value="cycle">日夜轮换</option>
                         </select>
                     </label>
+                    <section class="settings-climate" aria-label="季节与天气">
+                        <label class="settings-frame"><span>校园季节</span>
+                            <select id="settings-season" aria-describedby="settings-climate-status">
+                                <option value="auto" selected>跟随日期</option>
+                                <option value="spring">春季</option>
+                                <option value="summer">夏季</option>
+                                <option value="autumn">秋季</option>
+                                <option value="winter">冬季</option>
+                            </select>
+                        </label>
+                        <label class="settings-frame"><span>校园天气</span>
+                            <select id="settings-weather" aria-describedby="settings-climate-status">
+                                <option value="auto" selected>自动</option>
+                                <option value="clear">晴天</option>
+                                <option value="snow">飘雪（冬季）</option>
+                            </select>
+                        </label>
+                        <p id="settings-climate-status" role="status" aria-live="polite">自动模式跟随现实日期。</p>
+                    </section>
                     <div class="settings-sensitivity">
                         <label for="settings-look-sensitivity">镜头灵敏度</label>
                         <span id="settings-sensitivity-value" aria-hidden="true">100%</span>
                         <input id="settings-look-sensitivity" type="range" min="50" max="200" step="5" value="100" aria-valuetext="100%">
+                    </div>
+                    <div class="settings-sensitivity settings-sound">
+                        <label for="settings-firework-volume">烟火音量</label>
+                        <span id="settings-firework-volume-value" aria-hidden="true">35%</span>
+                        <input id="settings-firework-volume" type="range" min="0" max="100" step="1" value="35" aria-valuetext="35%">
                     </div>
                     <p id="thermal-note" class="thermal-note" role="status" hidden></p>
                     <div class="settings-actions">

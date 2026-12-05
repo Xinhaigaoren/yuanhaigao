@@ -1,4 +1,9 @@
-export function createSettings({engine, controller, onRequestOpen, onRequestClose, onReset, getFrameLimit, setFrameLimit, getMovementFps, onQualityChange, getTimeAccess, setTime}) {
+const seasons = new Set(['auto', 'spring', 'summer', 'autumn', 'winter']);
+const weatherModes = new Set(['auto', 'clear', 'snow']);
+const seasonNames = {spring:'春季', summer:'夏季', autumn:'秋季', winter:'冬季'};
+
+export function createSettings({engine, controller, onRequestOpen, onRequestClose, onReset, getFrameLimit, setFrameLimit, getMovementFps, onQualityChange, getTimeAccess, setTime,
+    onClimateChange = () => false, onFireworkSoundChange = () => {}}) {
     const toggle = document.getElementById('settings-toggle');
     const panel = document.getElementById('settings-panel');
     const quality = panel.querySelector('.settings-quality');
@@ -6,6 +11,84 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
     const frameLimit = panel.querySelector('#settings-frame-limit');
     const time = panel.querySelector('#settings-time');
     const timeLabel = panel.querySelector('#settings-time-label');
+    const season = panel.querySelector('#settings-season');
+    const weather = panel.querySelector('#settings-weather');
+    const climateStatus = panel.querySelector('#settings-climate-status');
+    const soundVolume = panel.querySelector('#settings-firework-volume');
+    const soundValue = panel.querySelector('#settings-firework-volume-value');
+    let climateState = {season:'auto', weather:'auto', online:false, isHost:false, supported:true};
+    let climateRevision = 0, climateBusy = false, climateError = '';
+    function refreshClimate() {
+        season.value = climateState.season;
+        weather.value = climateState.weather;
+        const readonly = climateState.online && (!climateState.supported || !climateState.isHost);
+        season.disabled = weather.disabled = readonly || climateBusy;
+        const notes = [];
+        const current = seasonNames[climateState.resolvedSeason];
+        if (current) notes.push('当前：' + current + ' · ' + (climateState.resolvedWeather === 'snow' ? '飘雪' : '晴天') + '。');
+        if (climateState.online && !climateState.supported) notes.push('房主更新游戏后可设置季节和天气。');
+        else if (climateState.online && !climateState.isHost) notes.push('季节和天气由房主统一设置。');
+        else if (climateState.online) notes.push(climateBusy ? '正在同步设置…' : '修改后同房间同步。');
+        else notes.push('自动模式跟随现实日期。');
+        if (climateState.weather === 'snow' && climateState.resolvedSeason !== 'winter') notes.push('飘雪仅在冬季出现。');
+        climateStatus.textContent = climateError || notes.join('');
+    }
+    function setClimateState(state = {}) {
+        climateRevision++;
+        climateState = {...climateState, ...state,
+            season:seasons.has(state.season) ? state.season : climateState.season,
+            weather:weatherModes.has(state.weather) ? state.weather : climateState.weather};
+        climateError = '';
+        refreshClimate();
+    }
+    async function changeClimate() {
+        if (season.disabled || weather.disabled) return;
+        const previous = climateState, revision = climateRevision;
+        const choice = {season:season.value, weather:weather.value};
+        if (!seasons.has(choice.season) || !weatherModes.has(choice.weather)) { refreshClimate(); return; }
+        climateState = {...climateState, ...choice};
+        climateBusy = true;
+        climateError = '';
+        refreshClimate();
+        try {
+            const accepted = await onClimateChange(choice);
+            if (accepted === false && revision === climateRevision) {
+                climateState = previous;
+                climateError = '暂时无法更改，请稍后再试。';
+            }
+        } catch {
+            if (revision === climateRevision) climateState = previous;
+            climateError = '暂时无法更改，请稍后再试。';
+        } finally {
+            climateBusy = false;
+            refreshClimate();
+        }
+    }
+    season.addEventListener('change', changeClimate);
+    weather.addEventListener('change', changeClimate);
+    refreshClimate();
+
+    const soundKey = 'yhg.fireworkVolume';
+    let fireworkVolume = .35;
+    try {
+        const saved = localStorage.getItem(soundKey);
+        const number = Number(saved);
+        if (saved !== null && Number.isFinite(number) && number >= 0 && number <= 1) fireworkVolume = number;
+    } catch { /* The session volume still works without browser storage. */ }
+    function applyFireworkVolume(value, save = false) {
+        const number = Number(value);
+        if (!Number.isFinite(number)) return;
+        fireworkVolume = Math.max(0, Math.min(1, number));
+        soundVolume.value = String(Math.round(fireworkVolume * 100));
+        const label = fireworkVolume === 0 ? '已关闭' : soundVolume.value + '%';
+        soundValue.textContent = label;
+        soundVolume.setAttribute('aria-valuetext', label);
+        onFireworkSoundChange(fireworkVolume);
+        if (save) try { localStorage.setItem(soundKey, String(fireworkVolume)); } catch { /* Keep the session volume. */ }
+    }
+    applyFireworkVolume(fireworkVolume);
+    soundVolume.addEventListener('input', () => applyFireworkVolume(soundVolume.valueAsNumber / 100));
+    soundVolume.addEventListener('change', () => applyFireworkVolume(soundVolume.valueAsNumber / 100, true));
     function refreshTime() {
         const {mode, guest} = getTimeAccess();
         time.value = mode;
@@ -86,11 +169,15 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
     return {
         refreshRenderInfo,
         refreshTime,
+        setClimateState,
+        getFireworkSoundVolume: () => fireworkVolume,
+        setFireworkSoundVolume: value => applyFireworkVolume(value, true),
         setOpen(open) {
             toggle.setAttribute('aria-expanded', String(open));
             if (open) {
                 syncQuality();
                 refreshTime();
+                refreshClimate();
                 frameLimit.value = String(getFrameLimit());
                 if (!panel.open) {
                     panel.showModal();

@@ -11,6 +11,7 @@ import { createPlayerProfile } from './profile.js';
 import { createCampusActivities } from './activities.js';
 import { createCampusLAN } from './lan-client.js';
 import { createHeldItems } from './held-items.js';
+import { climatePreferences } from './climate-state.js';
 
 const find = id => document.getElementById(id);
 const canvas = find('scene');
@@ -28,6 +29,11 @@ function readFrameLimit() {
         if (validFrameLimits.includes(limit)) return limit;
     } catch { /* Use the default if the browser disables storage. */ }
     return 'auto';
+}
+
+function readClimatePreference() {
+    try { return climatePreferences(JSON.parse(localStorage.getItem('yhg.climate') || 'null')); }
+    catch { return climatePreferences(null); }
 }
 
 async function bin(id) {
@@ -116,8 +122,10 @@ async function boot() {
     const config = find('game-data');
     const {world, plan} = JSON.parse(config.textContent);
     config.remove();
-    const engine = await createEngine(canvas, () => campusBuffer, () => studentBuffer);
+    const engine = await createEngine(canvas, () => campusBuffer, () => studentBuffer, undefined, {world, plan});
     campusBuffer = studentBuffer = null;
+    let localClimate = readClimatePreference(), roomClimate = null, climateOffset = 0;
+    engine.setClimate(localClimate);
     const mobile = {moveX: 0, moveY: 0, run: false, jump: false};
     const touch = setupTouchControls({mobile});
     const controller = new PlayerController({camera: engine.camera, domElement: canvas, world, getMobileInput: touch.read});
@@ -127,7 +135,7 @@ async function boot() {
     const doorAction = find('door-action');
     const doorName = find('door-name');
     let playing = false, overlay = null, currentDoor = null, currentActivity = null, currentItem = null, interaction = null, currentFloor = null;
-    let nextMapDraw = 0, nextDoorCheck = 0, renderedFrames = 0;
+    let nextMapDraw = 0, nextDoorCheck = 0, nextClimateDisplay = 0, renderedFrames = 0;
     let frameLimit = readFrameLimit(), thermalLevel = 0, reportedThermal = null, coolingTimer = 0;
     const activities = createCampusActivities({scene:engine.scene, controller, world, plan,
         onRequestBoard: open => setOverlay(open ? 'blackboard' : null),
@@ -205,6 +213,20 @@ async function boot() {
     const settings = createSettings({engine, controller, onRequestOpen: () => setOverlay('settings'),
         onRequestClose: () => setOverlay(null), onReset: () => { resetPlayer(); setOverlay(null); },
         getFrameLimit: () => frameLimit,
+        onFireworkSoundChange: volume => engine.setFireworkVolume(volume),
+        onClimateChange: async value => {
+            const preference = climatePreferences(value);
+            if (lan.isConnected()) {
+                if (!lan.isHost() || !lan.hasClimateSupport()) return false;
+                try { return await lan.setClimate(preference); }
+                finally { refreshClimateDisplay(); loop.wake(); }
+            }
+            localClimate = preference;
+            try { localStorage.setItem('yhg.climate', JSON.stringify(preference)); } catch { /* Session preference. */ }
+            applyClimatePolicy();
+            loop.wake();
+            return true;
+        },
         getMovementFps: pacing.fps, onQualityChange: pacing.changed,
         getTimeAccess: () => ({mode:engine.getDayMode(), guest:lan.isConnected() && !lan.isHost()}),
         setTime: mode => {
@@ -239,6 +261,10 @@ async function boot() {
             nextDoorCheck = now + 95;
         }
         engine.frame(controller, dt, true);
+        if (now >= nextClimateDisplay) {
+            refreshClimateDisplay();
+            nextClimateDisplay = now + 1000;
+        }
         const looking = Math.abs(controller.orbitYaw - sampledYaw) + Math.abs(controller.orbitPitch - sampledPitch) > .0001;
         pacing.sample(now, controller.state !== 'idle' || looking);
         sampledYaw = controller.orbitYaw;
@@ -254,7 +280,10 @@ async function boot() {
         getThermalLevel: () => thermalLevel,
         getIdleRefreshMs() {
             const sky = engine.getDayIdleRefreshMs(), sparks = engine.getFireworkRefreshMs();
-            return sky && sparks ? Math.min(sky, sparks) : sky || sparks;
+            const weather = engine.getWeatherRefreshMs();
+            let refresh = sky || sparks;
+            if (sky && sparks) refresh = Math.min(sky, sparks);
+            return weather > 0 ? refresh > 0 ? Math.min(refresh, weather) : weather : refresh;
         },
         isIdle: () => controller.state === 'idle' && !controller.keys.size &&
             !mobile.moveX && !mobile.moveY && !doors.isAnimating() && !activities.isAnimating() && !engine.remotePlayersMoving()});
@@ -263,6 +292,7 @@ async function boot() {
     let roomClock = null, clockOffset = 0;
     function placeNewArrival({connected}) {
         settings.refreshTime();
+        applyClimatePolicy();
         if (!connected) return;
         const gate = world.spawn;
         const slot = (Number(lan.status().id) - 1) % 50;
@@ -276,6 +306,13 @@ async function boot() {
     }
     const lan = createCampusLAN({
         getProfile:profile.value, getTimeMode:engine.getDayMode,
+        getClimate:() => localClimate,
+        onClimate(value, offset = 0) {
+            roomClimate = value ? climatePreferences(value) : null;
+            climateOffset = value && Number.isFinite(offset) ? offset : 0;
+            applyClimatePolicy();
+            loop.wake();
+        },
         getPose: () => ({x:controller.position.x, y:controller.position.y, z:controller.position.z,
             yaw:controller.yaw, state:controller.enabled ? controller.state : 'idle'}),
         onPanel:setOverlay, onWake:loop.wake,
@@ -305,8 +342,26 @@ async function boot() {
             loop.wake();
         },
     });
+    function refreshClimateDisplay() {
+        const state = engine.getClimateState();
+        const online = lan.isConnected();
+        settings.setClimateState({...state, ...(state.preference || {}), online,
+            isHost:online && lan.isHost(), supported:!online || lan.hasClimateSupport()});
+        map.setSeason(state.resolvedSeason);
+    }
+    function applyClimatePolicy() {
+        const online = lan.isConnected();
+        // Older rooms keep their established summer view. Their local seasonal
+        // preference is restored on leaving and is never overwritten by a host.
+        const preference = online ? roomClimate && lan.hasClimateSupport() ? roomClimate :
+            {season:'summer', weather:'clear'} : localClimate;
+        engine.setClimate(preference, online && roomClimate ? climateOffset : 0);
+        refreshClimateDisplay();
+    }
+    applyClimatePolicy();
     function syncActivity() {
         const active = playing && !overlay && isForeground() && canRender();
+        engine.setEffectsActive(active);
         controller.enabled = active;
         touch.suspend(!active);
         controller.clearInput();
@@ -349,7 +404,7 @@ async function boot() {
         if (previous === 'room' || previous === 'chat') lan.setOpen(null);
         canvas.inert = Boolean(overlay);
         hud.hidden = Boolean(overlay);
-        if (next === 'settings') { settings.setOpen(true); refreshPortrait(); }
+        if (next === 'settings') { refreshClimateDisplay(); settings.setOpen(true); refreshPortrait(); }
         else if (next === 'map') map.setOpen(true);
         else if (next === 'blackboard') activities.setBoardOpen(true);
         else if (next === 'room' || next === 'chat') lan.setOpen(next);
@@ -365,7 +420,7 @@ async function boot() {
     };
     window.yhgActive = value => { window.yhgAppActive = Boolean(value); syncActivity(); };
     document.addEventListener('visibilitychange', syncActivity);
-    window.addEventListener('pagehide', () => { loop.setActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
+    window.addEventListener('pagehide', () => { loop.setActive(false); engine.setEffectsActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
     window.addEventListener('pageshow', syncActivity);
     for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup']) {
         document.addEventListener(type, loop.wake, {capture:true, passive:true});
@@ -440,6 +495,7 @@ async function boot() {
         profile:profile.value(), activity:currentActivity ? {...currentActivity} : null,
         items:items.status(), itemAction:currentItem ? {...currentItem} : null, fireworks:engine.getFireworkStats(),
         daylight:engine.getDaylightState(), remotePlayers:engine.getRemotePlayerStats(),
+        climate:engine.getClimateState(), snow:engine.getSnowStats(), fireworkAudio:engine.getFireworkAudioStats(),
         lan:lan.status(),
     });
 }

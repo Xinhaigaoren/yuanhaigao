@@ -3,6 +3,8 @@ import {mergeGeometries} from '../vendor/three/examples/jsm/utils/BufferGeometry
 import {fireworkItems, fireworkConfig, isFireworkBox} from './firework-items.js';
 import {fireworkPatternPaths, sampleFireworkPattern} from './firework-patterns.js';
 import {createFireworkShow, writeFireworkStar} from './firework-motion.js';
+import {isNoveltyShape, noveltyTrailBound, noveltyWork, drawNovelty,
+    createNoveltyProp, writeNoveltyPose, crackerStart, writeCrackerSite} from './firework-novelties.js';
 
 const burnSeconds = 6;
 const maxHeld = 51;
@@ -211,13 +213,26 @@ function particles(scene) {
         depthWrite:false,toneMapped:false,blending:THREE.AdditiveBlending}));
     lines.name='Firework streaks';
     for(const o of [glints,lines]){o.visible=false;o.frustumCulled=false;o.renderOrder=2;scene.add(o);}
-    let heads=0,segments=0;
+    let heads=0,segments=0,paperHeads=0,papers;
+    const paperMatrix=new THREE.Matrix4(),paperEuler=new THREE.Euler(),paperScale=new THREE.Vector3();
     return {
-        reset(pixels){heads=segments=0;uniforms.pixels.value=pixels;},
+        reset(pixels){heads=segments=paperHeads=0;uniforms.pixels.value=pixels;},
         dot(x,y,z,size,color,power=1){
-            if(heads>=capacity)return;
+            if(heads+paperHeads>=capacity)return;
             pos.setXYZ(heads,x,y,z);col.setXYZ(heads,color.r*power,color.g*power,color.b*power);
             radius.setX(heads,size);heads++;
+        },
+        paper(x,y,z,size,angle,color,flat){
+            if(heads+paperHeads>=capacity)return;
+            if(!papers){
+                papers=new THREE.InstancedMesh(new THREE.PlaneGeometry(.045,.065),
+                    new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide,depthWrite:false}),capacity);
+                papers.name='Firework paper';papers.count=0;papers.frustumCulled=false;papers.renderOrder=2;
+                papers.instanceMatrix.setUsage(THREE.DynamicDrawUsage);scene.add(papers);
+            }
+            paperEuler.set(flat?-Math.PI/2:Math.sin(angle)*.7,flat?0:angle*.5,angle);
+            paperMatrix.makeRotationFromEuler(paperEuler).scale(paperScale.set(size,size,size)).setPosition(x,y,z);
+            papers.setMatrixAt(paperHeads,paperMatrix);papers.setColorAt(paperHeads,color);paperHeads++;
         },
         trail(x1,y1,z1,x2,y2,z2,color,power){
             if(segments>=trailCapacity)return;
@@ -234,8 +249,17 @@ function particles(scene) {
                     a.clearUpdateRanges();a.addUpdateRange(0,n*a.itemSize);a.needsUpdate=true;
                 }
             }
+            if(papers){
+                papers.count=paperHeads;papers.visible=paperHeads>0;
+                if(paperHeads){
+                    papers.instanceMatrix.clearUpdateRanges();papers.instanceMatrix.addUpdateRange(0,paperHeads*16);
+                    papers.instanceMatrix.needsUpdate=true;
+                    papers.instanceColor.clearUpdateRanges();papers.instanceColor.addUpdateRange(0,paperHeads*3);
+                    papers.instanceColor.needsUpdate=true;
+                }
+            }
         },
-        counts:()=>({particles:heads,trails:segments}),
+        counts:()=>({particles:heads+paperHeads,trails:segments,papers:paperHeads}),
     };
 }
 
@@ -427,13 +451,15 @@ export function createFireworkRenderer(scene,camera) {
     const carriedBox=new THREE.Matrix4().makeRotationY(-.22).scale(new THREE.Vector3(.75,.75,.75)).setPosition(.49,.27,-.15);
     const frustum=new THREE.Frustum(), projector=new THREE.Matrix4(), bounds=new THREE.Sphere();
     const right=new THREE.Vector3();
+    const noveltyPose={},noveltyEuler=new THREE.Euler();
     const nearby=[];
     function brownMaterial(){return new THREE.MeshStandardMaterial({vertexColors:true,roughness:.8});}
-    function carton(shape='fountain',size='medium'){
-        const key=shape==='fountain'?shape:shape+'_'+size;
+    function carton(shape='fountain',size='medium',part='whole'){
+        const key=(shape==='fountain'?shape:shape+'_'+size)+(part==='whole'?'':'_'+part);
         if(!boxBatches.has(key)){
-            const {geometry,material}=boxShape(shape,size);
-            boxBatches.set(key,makeBatch(scene,'Festival boxes '+key,geometry,material,256));
+            const {geometry,material}=isNoveltyShape(shape)?createNoveltyProp(shape,part):boxShape(shape,size);
+            const capacity=shape==='crackers'&&part==='piece'?1536:256;
+            boxBatches.set(key,makeBatch(scene,'Festival boxes '+key,geometry,material,capacity));
         }
         return boxBatches.get(key);
     }
@@ -450,11 +476,13 @@ export function createFireworkRenderer(scene,camera) {
                 .map(b=>{
                     const config=fireworkConfig(b);
                     const seed=seedFor(b.id), old=previous.get(b.id);
-                    const show=config.shape==='fountain'?[]:
+                    const novelty=isNoveltyShape(config.shape);
+                    const show=config.shape==='fountain'||novelty?[]:
                         old?.shape===config.shape&&old?.size===config.size?old.show:createFireworkShow(config,seed);
-                    const ceiling=show.reduce((height,shot)=>Math.max(height,shot.height+shot.radius*2.5),0);
+                    const ceiling=novelty?config.height+config.radius*2+1:
+                        show.reduce((height,shot)=>Math.max(height,shot.height+shot.radius*2.5),0);
                     return {...b,shape:config.shape,size:config.size,config,
-                        duration:config.duration*.001,seed,show,ceiling,
+                        duration:config.duration*.001,seed,show,ceiling,novelty,
                         pos:new THREE.Vector3(b.x,b.y,b.z),distance:0};
                 });
         },
@@ -494,15 +522,33 @@ export function createFireworkRenderer(scene,camera) {
             for(const b of boxes){
                 const age=b.litAt>0?Math.max(0,(now-b.litAt)*.001):-1;
                 if(age>=b.duration)continue;
-                const high=b.shape!=='fountain';
+                const high=b.shape!=='fountain'&&(!b.novelty||b.config.height>3);
                 const d=b.pos.distanceToSquared(camera.position);
                 const reach=high?280:115;
                 if(d>reach*reach)continue;
                 bounds.center.copy(b.pos);
-                bounds.center.y+=age>=0?(high?b.ceiling*.5:1.8):.22;
-                bounds.radius=age>=0?(high?b.ceiling*.5+b.config.radius*1.5:2.8):.45;
+                bounds.center.y+=age>=0?(high||b.novelty?b.ceiling*.5:1.8):b.novelty?.7:.22;
+                bounds.radius=age>=0?(high||b.novelty?b.ceiling*.5+b.config.radius*1.5:2.8):b.novelty?1.0:.45;
                 if(!frustum.intersectsSphere(bounds))continue;
-                put(carton(b.shape,b.size),transform.makeTranslation(b.x,b.y,b.z));
+                if(b.novelty&&age>=0){
+                    put(carton(b.shape,b.size,'base'),transform.makeTranslation(b.x,b.y,b.z));
+                    if(b.shape==='crackers'){
+                        const pieces=carton(b.shape,b.size,'piece');
+                        for(let i=0;i<36;i++){
+                            if(age>=crackerStart(i))continue;
+                            writeCrackerSite(i,noveltyPose);
+                            put(pieces,transform.makeTranslation(b.x+noveltyPose.x,b.y,b.z+noveltyPose.z));
+                        }
+                    }
+                    if(['rocket','jellyfish','groundspinner','wheel'].includes(b.shape)){
+                        writeNoveltyPose(b.shape,age,b.seed,noveltyPose);
+                        if(noveltyPose.visible){
+                            noveltyEuler.set(noveltyPose.rx,noveltyPose.ry,noveltyPose.rz);
+                            transform.makeRotationFromEuler(noveltyEuler).setPosition(b.x+noveltyPose.x,b.y+noveltyPose.y,b.z+noveltyPose.z);
+                            put(carton(b.shape,b.size,'moving'),transform);
+                        }
+                    }
+                }else put(carton(b.shape,b.size),transform.makeTranslation(b.x,b.y,b.z));
                 const effectReach=high?260:90;
                 if(age>=0 && d<effectReach*effectReach){b.distance=d;nearby.push(b);}
             }
@@ -518,6 +564,9 @@ export function createFireworkRenderer(scene,camera) {
                     b.starWork=b.tailWork=1;
                     b.baseDetail=index<5?(b.distance<24*24?120:70):index<12?36:10;
                     b.pilots=elapsed<burnSeconds-1.1?1:0;
+                }else if(b.novelty){
+                    b.starWork=1;b.tailWork=noveltyTrailBound;
+                    b.baseDetail=Math.max(1,Math.floor(b.config.richness*b.detailScale));
                 }
                 for(const shot of b.show) {
                     const time=elapsed-shot.launch;
@@ -557,6 +606,15 @@ export function createFireworkRenderer(scene,camera) {
                 const count=Math.max(0,Math.min(b.baseDetail,heads,tails));
                 if(b.shape==='fountain') {
                     fountain(effect(),b,elapsed,b.seed,count);
+                }else if(b.novelty){
+                    // The exact plan is bounded by the conservative per-slot
+                    // work above, including opaque paper bits. Never borrow
+                    // slots reserved for another visible prop's fixed heads.
+                    const work=noveltyWork(b,elapsed,b.seed,count);
+                    if(work.heads>count||work.trails>count*noveltyTrailBound)
+                        throw new Error('Novelty effect exceeded its declared particle work');
+                    drawNovelty(effect(),b,elapsed,b.seed,count);
+                    if(b.config.height>3)aerialBoxes++;
                 } else {
                     b.rocketDots=rocketDots;
                     aerial(effect(),b,elapsed,b.seed,count,right);

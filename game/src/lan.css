@@ -25,10 +25,10 @@ html:not([data-touch="true"]) #lan-chat-open { top: calc(var(--tool-top) + var(-
 #lan-give-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 #lan-give-choices[hidden] { display: none; }
 #lan-give-choices button { min-height: 34px; font-size: 13px; }
-#lan-give-aerial { display:flex; flex-wrap:wrap; gap:7px; align-items:flex-end; margin:7px 0; }
-#lan-give-aerial[hidden] { display:none; }
-#lan-give-aerial label { display:grid; gap:3px; font-size:12px; }
-#lan-give-aerial select {
+#lan-give-aerial, #lan-give-novelty { display:flex; flex-wrap:wrap; gap:7px; align-items:flex-end; margin:7px 0; }
+#lan-give-aerial[hidden], #lan-give-novelty[hidden] { display:none; }
+#lan-give-aerial label, #lan-give-novelty label { display:grid; gap:3px; font-size:12px; }
+#lan-give-aerial select, #lan-give-novelty select {
     min-height:38px; border:1px solid #819984; border-radius:8px; padding:5px 8px;
     font:16px system-ui,sans-serif; background:#304a3d; color:#f7f9ed;
 }

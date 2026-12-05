@@ -12,13 +12,17 @@ final class RoomFireworks {
     static final String NONE = "none", STICK = "sparkler", BOX = "firework_box";
     static final String MEDLEY = "aerial_medley_long";
     static final int MEDLEY_MS = 180000;
+    static final String[] NOVELTY_ITEMS = {"newyear_rocket", "newyear_jellyfish", "newyear_spinner", "newyear_wheel", "newyear_candle", "newyear_crackers"};
+    static final String[] NOVELTY_SHAPES = {"rocket", "jellyfish", "groundspinner", "wheel", "candle", "crackers"};
+    static final String[] NOVELTY_NAMES = {"窜天猴", "飞天水母", "地面陀螺", "七彩转轮", "彩珠筒", "鞭炮"};
+    static final int[] NOVELTY_MS = {4500, 8000, 8500, 12000, 14000, 8000};
     static final String[] SHAPES = {"sphere", "heart", "star", "year2027", "crest", "blessing", "pistil", "brocade", "strobe", "fish"};
     static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "2027礼花", "校徽礼花", "祝福礼花", "双层礼花", "锦冠礼花", "闪星礼花", "游星礼花"};
     static final String[] SIZES = {"small", "medium", "large", "grand"};
     static final String[] SIZE_NAMES = {"小型", "中型", "大型", "特大"};
     static final int[] DURATION_MS = {10000, 18000, 30000, 45000};
     static final int REGULAR_ITEMS = SHAPES.length * SIZES.length;
-    static final String[] AERIAL_ITEMS = new String[REGULAR_ITEMS + 1];
+    static final String[] AERIAL_ITEMS = new String[REGULAR_ITEMS + 1 + NOVELTY_ITEMS.length];
     static {
         for (int shape = 0; shape < SHAPES.length; shape++) {
             for (int size = 0; size < SIZES.length; size++) {
@@ -27,6 +31,7 @@ final class RoomFireworks {
             }
         }
         AERIAL_ITEMS[REGULAR_ITEMS] = MEDLEY;
+        System.arraycopy(NOVELTY_ITEMS,0,AERIAL_ITEMS,REGULAR_ITEMS+1,NOVELTY_ITEMS.length);
     }
 
     static final class Bag {
@@ -67,7 +72,7 @@ final class RoomFireworks {
                     throw bad("每人最多携带 64 个烟花箱和礼花箱");
                 if (BOX.equals(item)) boxes+=count;
                 else aerial[aerialIndex(item)]+=count;
-            } else throw bad("未知物品，可选烟花棒、烟花箱、球形、爱心、星形、2027、校徽、祝福、双层、锦冠、闪星、游星或混合礼花");
+            } else throw bad("未知物品，可选烟花棒、烟花箱、礼花或年节小烟火：窜天猴、水母、陀螺、转轮、彩珠筒、鞭炮");
             version++; return true;
         }
         void equip(String item) throws RoomState.Fault {
@@ -114,9 +119,10 @@ final class RoomFireworks {
             this.id=id; this.owner=owner; this.x=x; this.y=y; this.z=z;
             int index = aerialIndex(item);
             boolean mixed = MEDLEY.equals(item);
-            shape = mixed ? "medley" : index < 0 ? "fountain" : SHAPES[index / 4];
-            size = mixed ? "long" : index < 0 ? "medium" : SIZES[index % 4];
-            duration = mixed ? MEDLEY_MS : index < 0 ? FOUNTAIN_MS : DURATION_MS[index % 4];
+            int novelty = noveltyIndex(item);
+            shape = novelty >= 0 ? NOVELTY_SHAPES[novelty] : mixed ? "medley" : index < 0 ? "fountain" : SHAPES[index / 4];
+            size = novelty >= 0 ? "standard" : mixed ? "long" : index < 0 ? "medium" : SIZES[index % 4];
+            duration = novelty >= 0 ? NOVELTY_MS[novelty] : mixed ? MEDLEY_MS : index < 0 ? FOUNTAIN_MS : DURATION_MS[index % 4];
         }
     }
     private final Map<String,Prop> placed=new LinkedHashMap<>();
@@ -131,10 +137,21 @@ final class RoomFireworks {
     static boolean isBox(String item) {
         return BOX.equals(item) || aerialIndex(item) >= 0;
     }
+    static int noveltyIndex(String item) {
+        for (int i = 0; i < NOVELTY_ITEMS.length; i++) if (NOVELTY_ITEMS[i].equals(item)) return i;
+        return -1;
+    }
     static String item(String word) {
         if ("烟花棒".equals(word)) return STICK;
         if ("烟花箱".equals(word)) return BOX;
         if ("空手".equals(word)) return NONE;
+        for (int i = 0; i < NOVELTY_NAMES.length; i++) if (NOVELTY_NAMES[i].equals(word)) return NOVELTY_ITEMS[i];
+        if ("冲天猴".equals(word)) return NOVELTY_ITEMS[0];
+        if ("水母".equals(word) || "旋转飞天水母".equals(word)) return NOVELTY_ITEMS[1];
+        if ("地面开花".equals(word) || "小陀螺".equals(word)) return NOVELTY_ITEMS[2];
+        if ("风火轮".equals(word) || "转轮".equals(word)) return NOVELTY_ITEMS[3];
+        if ("罗马烛光".equals(word)) return NOVELTY_ITEMS[4];
+        if ("大地红".equals(word)) return NOVELTY_ITEMS[5];
         if ("礼花".equals(word) || "升空烟花".equals(word)) return "aerial_sphere";
         if ("2027".equals(word) || "2027烟花".equals(word)) return "aerial_year2027";
         if ("海高校徽".equals(word) || "校徽烟花".equals(word)) return "aerial_crest";
@@ -152,6 +169,10 @@ final class RoomFireworks {
         return word;
     }
     static String withSize(String item,String size) throws RoomState.Fault {
+        if (noveltyIndex(item) >= 0) {
+            if ("standard".equals(size) || "标准".equals(size) || "标准型".equals(size)) return item;
+            throw bad("年节小烟火使用固定标准规格，不分小、中、大、特大");
+        }
         if (MEDLEY.equals(item)) {
             if ("long".equals(size) || "超长".equals(size) || "超长型".equals(size)) return MEDLEY;
             throw bad("混合礼花固定为超长型，约 3 分钟");
@@ -172,6 +193,8 @@ final class RoomFireworks {
         if (STICK.equals(item)) return "烟花棒";
         if (BOX.equals(item)) return "烟花箱";
         if (MEDLEY.equals(item)) return "混合礼花（超长型）";
+        int novelty = noveltyIndex(item);
+        if (novelty >= 0) return NOVELTY_NAMES[novelty];
         int index = aerialIndex(item);
         return index < 0 ? item : SHAPE_NAMES[index / 4] + "（" + SIZE_NAMES[index % 4] + "）";
     }

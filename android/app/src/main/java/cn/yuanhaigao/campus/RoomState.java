@@ -21,6 +21,8 @@ final class RoomState {
     private final Set<String> openDoors = new LinkedHashSet<>();
     private final RoomFireworks fireworks = new RoomFireworks();
     private String mode = "day", board = "", ownerToken;
+    private String season = "auto", weather = "auto";
+    private long climateRevision;
     private final long started = System.nanoTime();
     private long epoch = System.currentTimeMillis(), nextId = 1, seq = 0, lastSweep, revision, playersVersion;
 
@@ -120,6 +122,30 @@ final class RoomState {
     private String timeJson() {
         return "{\"mode\":"+quote(mode)+",\"epoch\":"+epoch+"}";
     }
+    private String climateJson() {
+        return "{\"season\":"+quote(season)+",\"weather\":"+quote(weather)+",\"revision\":"+climateRevision+"}";
+    }
+    private String climateReply(String message) {
+        return "{\"ok\":true,\"climateVersion\":1,\"now\":"+System.currentTimeMillis()+",\"climate\":"+climateJson()+
+                (message == null ? "" : ",\"notice\":"+quote(message))+"}";
+    }
+    private static boolean validSeason(String value) {
+        return "auto".equals(value) || "spring".equals(value) || "summer".equals(value) ||
+                "autumn".equals(value) || "winter".equals(value);
+    }
+    private static boolean validWeather(String value) {
+        return "auto".equals(value) || "clear".equals(value) || "snow".equals(value);
+    }
+    private String climate(Player p,String nextSeason,String nextWeather) throws Fault {
+        if (!p.admin) throw new Fault(403,"denied","季节和天气由房主统一设置");
+        if (nextSeason == null && nextWeather == null) throw new Fault(400,"invalid","请选择季节或天气");
+        String s=nextSeason == null ? season : nextSeason;
+        String w=nextWeather == null ? weather : nextWeather;
+        // Validate both before committing either. Repeating a complete setting is idempotent.
+        if (!validSeason(s) || !validWeather(w)) throw new Fault(400,"invalid","季节或天气无效");
+        if (!season.equals(s) || !weather.equals(w)) { season=s; weather=w; climateRevision++; }
+        return climateReply("校园季节和天气已更新；飘雪仅在冬季出现");
+    }
     private String join(Map<String,String> q, long now) throws Fault {
         String key=q.get("hostKey");
         boolean admin=key!=null && !key.isEmpty() && hostKey.equals(key);
@@ -135,7 +161,8 @@ final class RoomState {
         if (admin) ownerToken=p.token;
         push("system",null,p.name+"（#"+p.id+"）加入了房间");
         return "{\"ok\":true,\"id\":"+quote(p.id)+",\"token\":"+quote(p.token)+",\"admin\":"+admin+
-            ",\"room\":"+quote(roomId)+",\"itemsVersion\":5,\"now\":"+System.currentTimeMillis()+",\"time\":"+timeJson()+","+p.bag.fields()+"}";
+            ",\"room\":"+quote(roomId)+",\"itemsVersion\":6,\"climateVersion\":1,\"now\":"+System.currentTimeMillis()+
+            ",\"time\":"+timeJson()+",\"climate\":"+climateJson()+","+p.bag.fields()+"}";
     }
     private static double coordinate(String value, double bound, int precision) throws Fault {
         try {
@@ -191,8 +218,8 @@ final class RoomState {
                 out.append(m.json);
             }
         }
-        out.append("],\"itemsVersion\":5,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
-            .append(",\"time\":").append(timeJson());
+        out.append("],\"itemsVersion\":6,\"climateVersion\":1,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
+            .append(",\"time\":").append(timeJson()).append(",\"climate\":").append(climateJson());
         if (counter(q.get("sinceWorld"),-1)!=revision) {
             out.append(",\"world\":{\"revision\":").append(revision).append(",\"board\":").append(quote(board))
                 .append(",\"doors\":{");
@@ -275,7 +302,7 @@ final class RoomState {
         if (!p.admin) throw new Fault(403,"denied","只有房主可以使用指令");
         String[] parts=text.toLowerCase(Locale.ROOT).split("\\s+");
         if (parts.length==1 && parts[0].equals("/help"))
-            return notice("/give @s|玩家编号 烟花棒|烟花箱|球形礼花|爱心礼花|星形礼花|2027礼花|校徽礼花|祝福礼花|双层礼花|锦冠礼花|闪星礼花|游星礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/time day|night|cycle　/list　/kick 玩家编号　/help");
+            return notice("/give @s|玩家编号 烟花棒|烟花箱|礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/give @s 窜天猴|飞天水母|地面陀螺|七彩转轮|彩珠筒|鞭炮 [数量]　/season auto|spring|summer|autumn|winter　/weather auto|clear|snow　/time day|night|cycle　/list　/kick 玩家编号　/help");
         if (parts[0].equals("/give")) {
             if (parts.length<3 || parts.length>5) throw RoomFireworks.bad("用法：/give @s 或玩家编号 烟花棒、烟花箱或礼花 [数量] [尺寸]");
             String who=parts[1];
@@ -306,6 +333,8 @@ final class RoomState {
             push("system",null,"房主将校园时间设为"+(mode.equals("day")?"白天":mode.equals("night")?"夜晚":"昼夜轮换"));
             return notice("房间时间已更新");
         }
+        if (parts.length==2 && parts[0].equals("/season")) return climate(p,parts[1],null);
+        if (parts.length==2 && parts[0].equals("/weather")) return climate(p,null,parts[1]);
         if (parts.length==2 && parts[0].equals("/kick")) {
             Player other=byId.get(parts[1].startsWith("#") ? parts[1].substring(1) : parts[1]);
             if (other==null) throw new Fault(404,"invalid","找不到该玩家，可输入 /list 查看编号");
@@ -326,6 +355,7 @@ final class RoomState {
         switch(path) {
             case "sync": return sync(p,q,now);
             case "world": return world(p,q,now);
+            case "climate": return climate(p,q.get("season"),q.get("weather"));
             case "say": return say(p,q,now);
             case "leave": remove(p,"离开了房间"); return "{\"ok\":true}";
             default: throw new Fault(404,"invalid","房间接口不存在");

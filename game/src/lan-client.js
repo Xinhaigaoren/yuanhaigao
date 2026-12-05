@@ -1,5 +1,5 @@
 import {createLanInterface} from './lan-ui.js';
-import {fireworkItems, fireworkItem, isFireworkBox, canonicalFireworkItem} from './firework-items.js';
+import {fireworkItems, fireworkItem, isFireworkBox, isNoveltyFirework, canonicalFireworkItem} from './firework-items.js';
 
 const homePort = '18761';
 const initialStatus = '连接同一 Wi-Fi，输入房主提供的地址。';
@@ -94,18 +94,22 @@ function remember(storage, key, value) {
     } catch { /* The current game still works without storage. */ }
 }
 
-export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel, onWake, onRole, onWorld, getTimeMode, onInventory, onSoloCommand}) {
+export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel, onWake, onRole, onWorld, getTimeMode, getClimate, onClimate, onInventory, onSoloCommand}) {
     const io = transport(), isApp = hostedApp();
     let phase = 'offline', status = initialStatus, roomUrl = '', id = null, admin = false, room = '', token = '';
     let hosting = false, clockKey = '', clockOffset = 0, worldRevision = null, playersVersion = null, latest = 0, generation = 0;
     let timer = 0, syncing = false, foreground = !document.hidden, failures = 0, started = false, lastContact = 0;
     let peers = [], rosterKey = '', queuedWorld = Promise.resolve(), lastPoll = -Infinity;
     let inventoryVersion = -1, inventory = null, itemsSupported = false, itemsVersion = 0, nextItemRequest = 0;
+    let climateVersion = 0, climateRevision = -1, roomClimate = null, climateOffset = 0;
+    const seasons = ['auto','spring','summer','autumn','winter'], weathers = ['auto','clear','snow'];
     const upgradeNotice = '这个房间需要更新到 2.2 才能领用烟花道具。';
     const aerialUpgradeNotice = '升空礼花需要房主更新到 2.3，当前房间仍可使用烟花棒和烟花箱。';
     const patternUpgradeNotice = '2027 和校徽礼花需要房主更新到 2.4，当前房间可继续使用原有礼花。';
     const showUpgradeNotice = '祝福和超长混合礼花需要房主更新到 2.5。';
     const naturalUpgradeNotice = '双层、锦冠、闪星和游星礼花需要房主更新到 2.6。';
+    const noveltyUpgradeNotice = '年节小烟火需要房主更新到 2.8。';
+    const climateUpgradeNotice = '房主升级到 2.8 后可统一设置季节和天气。';
     const legacyEquipment = new Map();
     const hostTag = 'yhg.lanHost.' + location.origin;
     let hostKey = '', desktopInvite = '';
@@ -117,7 +121,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         const invite = loopback ? desktopInvite : roomUrl;
         ui.render({phase, admin, id, status, native:isApp, hostBridge:!!window.YhgLan, url:invite, hosting, itemsSupported,
             aerialSupported:itemsVersion >= 2, patternSupported:itemsVersion >= 3, showSupported:itemsVersion >= 4,
-            naturalSupported:itemsVersion >= 5});
+            naturalSupported:itemsVersion >= 5, noveltySupported:itemsVersion >= 6});
     }
     function setPhase(value, message) { phase = value; status = message; render(); }
     function clock(value, now) {
@@ -128,14 +132,31 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         clockKey = key; clockOffset = offset; onClock?.({mode:value.mode, epoch:value.epoch, now});
         onWake?.();
     }
+    function acceptClimate(reply) {
+        if (Number.isSafeInteger(reply.climateVersion) && reply.climateVersion > climateVersion) {
+            climateVersion = reply.climateVersion;
+        }
+        const value=reply.climate, now=reply.now;
+        if (climateVersion < 1 || !value || !seasons.includes(value.season) ||
+            !weathers.includes(value.weather) || !Number.isFinite(now)) return;
+        const revision=Number.isSafeInteger(value.revision) && value.revision>=0 ? value.revision : 0;
+        if (revision < climateRevision) return;
+        const offset=now-Date.now();
+        if (revision===climateRevision && roomClimate?.season===value.season &&
+            roomClimate?.weather===value.weather && Math.abs(offset-climateOffset)<1200) return;
+        climateRevision=revision;climateOffset=offset;
+        roomClimate={season:value.season,weather:value.weather};
+        onClimate?.({...roomClimate},climateOffset);onWake?.();
+    }
     function reset() {
         clearTimeout(timer); timer = 0; syncing = false;
         token = ''; id = null; admin = false; room = ''; roomUrl = ''; hosting = false; failures = 0;
         clockKey = ''; worldRevision = playersVersion = null; latest = 0; peers = []; rosterKey = '';
         inventoryVersion = -1; inventory = null; itemsSupported = false; itemsVersion = 0; queuedWorld = Promise.resolve();
+        climateVersion=0;climateRevision=-1;roomClimate=null;climateOffset=0;
         legacyEquipment.clear();
         onInventory?.(null);
-        onPeers?.([]); onClock?.(null); onWorld?.(null); onRole?.({connected:false, admin:false});
+        onPeers?.([]); onClock?.(null); onClimate?.(null,0); onWorld?.(null); onRole?.({connected:false, admin:false});
         onWake?.();
     }
     function schedule(ms = 0) {
@@ -227,6 +248,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
                 worldRevision = snap.world.revision; onWorld?.(snap.world); onWake?.();
             }
             clock(snap.time, snap.now);
+            acceptClimate(snap);
         } catch (e) {
             if (at !== generation) return;
             // A sleeping phone may lose its player lease while still serving the
@@ -242,6 +264,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
                     enterInventory(result);
                     setPhase('joined', '已回到房间 · ' + room + ' · 编号 #' + id);
                     clock(result.time, result.now); onRole?.({connected:true,admin});
+                    acceptClimate(result);
                 } catch (error) {
                     if (generation !== at) return;
                     if (error.code === 'denied') { await disconnect(error.message, false); return; }
@@ -266,6 +289,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         const at = ++generation;
         let prepared = false;
         const requestedTime = create ? getTimeMode?.() : null;
+        const requestedClimate = getClimate?.();
         try {
             if (!create) roomUrl = parseRoomAddress(raw || (!isApp && sameWeb() ? location.origin : ''));
             if (!isApp && (!sameWeb() || roomUrl !== location.origin)) {
@@ -291,7 +315,11 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             ui.people([{id,...profile,admin}], id);
             onRole?.({connected:true,admin});
             clock(result.time, result.now); schedule(); ui.notify(status);
+            acceptClimate(result);
             if (hosting && admin && ['night','cycle'].includes(requestedTime)) await say('/time ' + requestedTime);
+            if (admin && climateVersion>=1 && (hosting || result.climate?.revision===0) &&
+                seasons.includes(requestedClimate?.season) && weathers.includes(requestedClimate?.weather) &&
+                (requestedClimate.season!=='auto' || requestedClimate.weather!=='auto')) await setClimate(requestedClimate);
             return true;
         } catch (error) {
             if (at !== generation) return false;
@@ -340,6 +368,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     }
     function itemUpgradeNotice(item) {
         const shape = fireworkItems[item]?.shape;
+        if (isNoveltyFirework(item) && itemsVersion < 6) return noveltyUpgradeNotice;
         if (['pistil','brocade','strobe','fish'].includes(shape) && itemsVersion < 5) return naturalUpgradeNotice;
         if ((shape === 'blessing' || shape === 'medley') && itemsVersion < 4) return showUpgradeNotice;
         if ((shape === 'year2027' || shape === 'crest') && itemsVersion < 3) return patternUpgradeNotice;
@@ -360,7 +389,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     async function say(text) {
         if (phase === 'offline') {
             if (text.toLowerCase() === '/help') {
-                ui.notify('输入 /give @s 烟花棒，或 /give @s 锦冠礼花 1 特大。球形、爱心、星形、2027、校徽、祝福、双层、锦冠、闪星、游星礼花可选小、中、大、特大。/give @s 混合礼花 1 超长 领取三分钟混合礼花；/give @s 烟花箱 3 领取喷射箱。');
+                ui.notify('输入 /give @s 烟花棒，/give @s 锦冠礼花 1 特大，或 /give @s 飞天水母 1。年节小烟火：窜天猴、水母、陀螺、转轮、彩珠筒、鞭炮，使用标准规格。/give @s 混合礼花 1 超长 领取三分钟混合礼花。季节和天气可在设置中调整。');
                 return true;
             }
             if (!text.startsWith('/')) { ui.notify('请输入以 / 开头的单机指令。'); return false; }
@@ -369,6 +398,9 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             return typeof result === 'string' || result?.ok === true;
         }
         if (!connected()) return false;
+        if (/^\/(?:season|weather)(?:\s|$)/i.test(text) && climateVersion<1) {
+            ui.notify(climateUpgradeNotice);return false;
+        }
         if (/^\/give(?:\s|$)/i.test(text)) {
             const [, ,alias, ,size] = text.trim().split(/\s+/);
             const item = fireworkItem(alias,size);
@@ -381,6 +413,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         try {
             const result = await io.request('say', {token,text});
             if (generation !== at) return false;
+            acceptClimate(result);
             if (result.notice) ui.notify(result.notice);
             schedule(); return true;
         } catch (error) {
@@ -408,6 +441,26 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         queuedWorld = queuedWorld.then(run, run);
         return queuedWorld;
     }
+    function setClimate(value) {
+        if (!connected()) return Promise.resolve(false);
+        if (!admin) {ui.notify('季节和天气由房主统一设置。');return Promise.resolve(false);}
+        if (climateVersion<1) {ui.notify(climateUpgradeNotice);return Promise.resolve(false);}
+        const fields={};
+        if (value?.season!==undefined) fields.season=value.season;
+        if (value?.weather!==undefined) fields.weather=value.weather;
+        if (!Object.keys(fields).length || fields.season!==undefined && !seasons.includes(fields.season) ||
+            fields.weather!==undefined && !weathers.includes(fields.weather)) return Promise.resolve(false);
+        const at=generation, session=token;
+        const run=async()=>{
+            if (!connected() || generation!==at || session!==token || !admin) return false;
+            try {
+                const reply=await io.request('climate',{token:session,...fields});
+                if (generation!==at || session!==token) return false;
+                acceptClimate(reply);schedule();return true;
+            } catch (error) {if(generation===at)ui.notify(error.message);return false;}
+        };
+        queuedWorld=queuedWorld.then(run,run);return queuedWorld;
+    }
     function setForeground(value) {
         if (foreground === !!value) return;
         foreground = !!value;
@@ -429,6 +482,8 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     render();
     return {setOpen:ui.setOpen, disconnect, setForeground, sendWorld, sendItemAction,
         isConnected:connected, isHost:() => connected() && admin,
+        hasClimateSupport:() => connected() && climateVersion>=1,
+        getClimate:() => roomClimate ? {...roomClimate} : null, setClimate,
         setTime:mode => ['day','night','cycle'].includes(mode) ? say('/time ' + mode) : Promise.resolve(false),
         status:() => ({phase,connected:connected(),admin,id,room,peers:peers.length}),
         start() {

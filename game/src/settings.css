@@ -146,6 +146,10 @@
     font: inherit;
 }
 .settings-frame select:focus-visible { outline: 2px solid #eff6ba; outline-offset: 3px; }
+.settings-frame select:disabled { opacity: .68; cursor: default; }
+.settings-climate { margin-top: 14px; }
+.settings-climate .settings-frame:first-child { margin-top: 0; }
+#settings-climate-status { margin: 7px 0 0; color: #bfcec2; font-size: 12px; line-height: 1.5; font-weight: 400; }
 .settings-sensitivity {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -201,8 +205,9 @@
             "title title"
             "quality profile"
             "frame profile"
-            "time actions"
-            "sensitivity actions"
+            "time climate"
+            "sensitivity climate"
+            "sound actions"
             "heat resume"
             "desktop resume";
         column-gap: clamp(15px, 4vw, 44px);
@@ -214,7 +219,9 @@
     .settings-quality { grid-area: quality; }
     .settings-frame { grid-area: frame; margin: 0; }
     .settings-time { grid-area: time; }
+    .settings-climate { grid-area: climate; margin: 0; }
     .settings-sensitivity { grid-area: sensitivity; margin: 0; }
+    .settings-sound { grid-area: sound; }
     .settings-actions { grid-area: actions; margin: 0; }
     .settings-resume { grid-area: resume; }
     .settings-desktop { grid-area: desktop; }

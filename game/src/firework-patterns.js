@@ -1,4 +1,5 @@
 import {crestPaths} from './crest-outline.js';
+import {blessingPaths} from './blessing-outline.js';
 
 // Four independent numeral strokes keep the year readable at every quality level.
 // Coordinates are geometric paths, so the shape is identical on every device.
@@ -12,9 +13,10 @@ const numeralPaths = {
 const yearPaths = [...'2027'].map((digit, index) =>
     numeralPaths[digit].map(([x,y]) => [x+index*.67-1.255,(y-.5)*.98])
 );
-const patterns = {year2027:yearPaths,crest:crestPaths};
+const patterns = {year2027:yearPaths,crest:crestPaths,blessing:blessingPaths};
 const pointCache = new Map();
 const segmentCache = new Map();
+let cachedPointCount = 0;
 
 export function fireworkPatternPaths(shape) {
     return Object.hasOwn(patterns,shape) ? patterns[shape] : undefined;
@@ -23,7 +25,7 @@ export function fireworkPatternPaths(shape) {
 export function sampleFireworkPattern(shape, count) {
     const paths = fireworkPatternPaths(shape);
     if (!paths) return null;
-    count = Math.max(8, Math.min(512, Math.floor(count)));
+    count = Math.max(8, Math.min(2800, Math.floor(count)));
     const key = shape + ':' + count;
     if (pointCache.has(key)) return pointCache.get(key);
     let profile = segmentCache.get(shape);
@@ -67,7 +69,15 @@ export function sampleFireworkPattern(shape, count) {
             if(next){points[i].nextX=next.x;points[i].nextY=next.y;}
         }
     });
-    if(pointCache.size>=64)pointCache.delete(pointCache.keys().next().value);
+    // Full badge lettering needs more samples than a simple numeral. Bound the
+    // cached points as well as the entry count so this detail does not steadily
+    // increase memory during a long mixed show with varying particle budgets.
+    while(pointCache.size && (pointCache.size>=64 || cachedPointCount+points.length>16000)) {
+        const oldest=pointCache.keys().next().value;
+        cachedPointCount-=pointCache.get(oldest).length;
+        pointCache.delete(oldest);
+    }
     pointCache.set(key,points);
+    cachedPointCount+=points.length;
     return points;
 }

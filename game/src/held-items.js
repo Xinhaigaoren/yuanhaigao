@@ -1,4 +1,4 @@
-import {fireworkItems, fireworkDuration, fireworkItem, isFireworkBox, aerialShapes} from './firework-items.js';
+import {fireworkItems, fireworkDuration, fireworkItem, isFireworkBox, aerialShapes, canonicalFireworkItem} from './firework-items.js';
 import {crestPaths} from './crest-outline.js';
 
 const key = 'yhg.handItems.v1';
@@ -14,7 +14,8 @@ const icons = {
     sphere:'<circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M12 8v8m-4-4h8"/>',
     heart:'<path d="M12 20S3 14.2 3 8.9C3 3.8 9.5 3.2 12 7.5c2.5-4.3 9-3.7 9 1.4C21 14.2 12 20 12 20Z"/>',
     star:'<path d="m12 2.6 2.9 6 6.6 1-4.8 4.6 1.1 6.6-5.8-3.1-5.8 3.1 1.1-6.6L2.5 9.6l6.6-1Z"/>',
-    ring:'<ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/><path d="m4 4 1 2m14 12 1 2M17 3l-1 2"/>',
+    blessing:'<text x="12" y="17" text-anchor="middle" fill="currentColor" stroke="none" font-size="15" font-weight="700" font-family="system-ui,sans-serif">福</text>',
+    medley:'<path d="m7 2 1.5 4.5L13 8l-4.5 1.5L7 14 5.5 9.5 1 8l4.5-1.5ZM17 10l1.4 4.6L23 16l-4.6 1.4L17 22l-1.4-4.6L11 16l4.6-1.4ZM17 2v4m-2-2h4"/>',
     year2027:'<text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.1" font-weight="750" font-family="system-ui,sans-serif">2027</text><path d="M12 2v3M4 4l2 2m12 0 2-2M3 11H1m22 0h-2M5 20l2-2m10 0 2 2"/>',
     crest:crestPaths.map(path => '<polyline points="' +
         path.map(([x,y]) => (12+x*10).toFixed(3)+','+(12-y*10).toFixed(3)).join(' ') +
@@ -26,22 +27,30 @@ function inventory(value) {
     const result = {sparkler};
     let room = 64;
     for (const item of boxItems) {
-        const count = Number.isInteger(value?.[item]) ? Math.max(0,Math.min(room,value[item])) : 0;
+        const old = item.startsWith('aerial_sphere') ? value?.[item.replace('aerial_sphere','aerial_ring')] : 0;
+        const retired = Number.isInteger(old) ? Math.max(0,old) : 0;
+        const current = Number.isInteger(value?.[item]) ? Math.max(0,value[item]) : 0;
+        const count = Math.min(room,current + retired);
         result[item] = count; room -= count;
     }
+    const held = canonicalFireworkItem(value?.held);
     result.held = value?.held === 'sparkler' && sparkler ? 'sparkler' :
-        isFireworkBox(value?.held) && result[value.held] ? value.held : 'none';
+        isFireworkBox(held) && result[held] ? held : 'none';
     return result;
 }
 
 function readSolo() {
     let raw;
     try { raw = JSON.parse(localStorage.getItem(key)); } catch { /* Works without storage. */ }
-    const boxes = Array.isArray(raw?.boxes) ? raw.boxes.filter(box => typeof box?.id === 'string' &&
+    const boxes = Array.isArray(raw?.boxes) ? raw.boxes.map(migrateBox).filter(box => typeof box?.id === 'string' &&
         [box.x,box.y,box.z,box.litAt].every(Number.isFinite) && box.litAt >= 0 &&
-        (!box.shape || box.shape === 'fountain' || aerialShapes.includes(box.shape)) &&
+        (!box.shape || box.shape === 'fountain' || box.shape === 'medley' || aerialShapes.includes(box.shape)) &&
         (!box.litAt || box.litAt + fireworkDuration(box) > Date.now())).slice(0,maxBoxes) : [];
     return {inventory:inventory(raw?.inventory), boxes};
+}
+
+function migrateBox(box) {
+    return box?.shape === 'ring' ? {...box,shape:'sphere'} : box;
 }
 
 export function createHeldItems({controller, engine, sendRoomAction, wake, bindTouchButton}) {
@@ -253,7 +262,7 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
         const quantity = amount === undefined ? 1 : /^\d{1,2}$/.test(amount) ? Number(amount) : 0;
         if (verb?.toLowerCase() !== '/give' || !['@s','@p','1','#1'].includes(target) || (!isFireworkBox(item) && item !== 'sparkler') ||
             quantity<1 || quantity>64 || extra.length || (item==='sparkler' && quantity!==1))
-            return {ok:false,notice:'用法：/give @s 烟花棒、/give @s 烟花箱 3，或 /give @s 爱心礼花 2 特大。礼花规格可选小、中、大、特大。'};
+            return {ok:false,notice:'用法：/give @s 烟花棒，/give @s 祝福礼花 1 特大，或 /give @s 混合礼花 1 超长。普通礼花可选小、中、大、特大；混合礼花固定超长。'};
         const own = solo.inventory;
         if (item === 'sparkler' && own.sparkler) return {ok:true,notice:'你已经有一支永久闪烁的烟花棒。'};
         if (isFireworkBox(item) && boxItems.reduce((sum,box) => sum+own[box],0)+quantity>64)
@@ -272,7 +281,7 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
         if (requested && before !== bag().held) showEquipTip(bag().held);
     }
     function setRoomBoxes(value, offsetMs=0) {
-        roomBoxes = Array.isArray(value) ? value : null;
+        roomBoxes = Array.isArray(value) ? value.map(migrateBox) : null;
         clockOffset = Number.isFinite(offsetMs) ? offsetMs : 0;
         if (roomBoxes == null) endPending(); else reconcile();
         present();

@@ -10,12 +10,15 @@ final class RoomFireworks {
     static final int MAX_PLACED = 32;
     static final int FOUNTAIN_MS = 6000;
     static final String NONE = "none", STICK = "sparkler", BOX = "firework_box";
-    static final String[] SHAPES = {"sphere", "heart", "star", "ring", "year2027", "crest"};
-    static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "圆环礼花", "2027礼花", "校徽礼花"};
+    static final String MEDLEY = "aerial_medley_long";
+    static final int MEDLEY_MS = 180000;
+    static final String[] SHAPES = {"sphere", "heart", "star", "year2027", "crest", "blessing"};
+    static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "2027礼花", "校徽礼花", "祝福礼花"};
     static final String[] SIZES = {"small", "medium", "large", "grand"};
     static final String[] SIZE_NAMES = {"小型", "中型", "大型", "特大"};
     static final int[] DURATION_MS = {10000, 18000, 30000, 45000};
-    static final String[] AERIAL_ITEMS = new String[SHAPES.length * SIZES.length];
+    static final int REGULAR_ITEMS = SHAPES.length * SIZES.length;
+    static final String[] AERIAL_ITEMS = new String[REGULAR_ITEMS + 1];
     static {
         for (int shape = 0; shape < SHAPES.length; shape++) {
             for (int size = 0; size < SIZES.length; size++) {
@@ -23,6 +26,7 @@ final class RoomFireworks {
                         + (size == 1 ? "" : "_" + SIZES[size]);
             }
         }
+        AERIAL_ITEMS[REGULAR_ITEMS] = MEDLEY;
     }
 
     static final class Bag {
@@ -63,7 +67,7 @@ final class RoomFireworks {
                     throw bad("每人最多携带 64 个烟花箱和礼花箱");
                 if (BOX.equals(item)) boxes+=count;
                 else aerial[aerialIndex(item)]+=count;
-            } else throw bad("未知物品，可选烟花棒、烟花箱或球形、爱心、星形、圆环、2027、校徽礼花");
+            } else throw bad("未知物品，可选烟花棒、烟花箱、球形、爱心、星形、2027、校徽、祝福或混合礼花");
             version++; return true;
         }
         void equip(String item) throws RoomState.Fault {
@@ -109,9 +113,10 @@ final class RoomFireworks {
         Prop(String id,String owner,double x,double y,double z,String item) {
             this.id=id; this.owner=owner; this.x=x; this.y=y; this.z=z;
             int index = aerialIndex(item);
-            shape = index < 0 ? "fountain" : SHAPES[index / 4];
-            size = index < 0 ? "medium" : SIZES[index % 4];
-            duration = index < 0 ? FOUNTAIN_MS : DURATION_MS[index % 4];
+            boolean mixed = MEDLEY.equals(item);
+            shape = mixed ? "medley" : index < 0 ? "fountain" : SHAPES[index / 4];
+            size = mixed ? "long" : index < 0 ? "medium" : SIZES[index % 4];
+            duration = mixed ? MEDLEY_MS : index < 0 ? FOUNTAIN_MS : DURATION_MS[index % 4];
         }
     }
     private final Map<String,Prop> placed=new LinkedHashMap<>();
@@ -133,12 +138,19 @@ final class RoomFireworks {
         if ("礼花".equals(word) || "升空烟花".equals(word)) return "aerial_sphere";
         if ("2027".equals(word) || "2027烟花".equals(word)) return "aerial_year2027";
         if ("海高校徽".equals(word) || "校徽烟花".equals(word)) return "aerial_crest";
+        if ("前程似锦".equals(word) || "祝福烟花".equals(word)) return "aerial_blessing";
+        if ("混合礼花".equals(word) || "超长礼花".equals(word) || "混合烟花".equals(word) ||
+                "超长混合礼花".equals(word) || "medley".equals(word)) return MEDLEY;
         for (int i = 0; i < SHAPE_NAMES.length; i++) {
             if (SHAPE_NAMES[i].equals(word)) return AERIAL_ITEMS[i * 4 + 1];
         }
         return word;
     }
     static String withSize(String item,String size) throws RoomState.Fault {
+        if (MEDLEY.equals(item)) {
+            if ("long".equals(size) || "超长".equals(size) || "超长型".equals(size)) return MEDLEY;
+            throw bad("混合礼花固定为超长型，约 3 分钟");
+        }
         int index = aerialIndex(item);
         if (index < 0) throw bad("尺寸只适用于升空礼花");
         int selected;
@@ -154,6 +166,7 @@ final class RoomFireworks {
     static String name(String item) {
         if (STICK.equals(item)) return "烟花棒";
         if (BOX.equals(item)) return "烟花箱";
+        if (MEDLEY.equals(item)) return "混合礼花（超长型）";
         int index = aerialIndex(item);
         return index < 0 ? item : SHAPE_NAMES[index / 4] + "（" + SIZE_NAMES[index % 4] + "）";
     }

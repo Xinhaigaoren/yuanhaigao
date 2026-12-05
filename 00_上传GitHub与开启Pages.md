@@ -1,6 +1,6 @@
 # 上传 GitHub 与开启 Pages
 
-这是元海高 2.6 的完整仓库目录，包含源码、当前 Blender 模型和 iPhone 主屏幕网页应用。网页已生成，首次发布直接推送即可。
+这是元海高 2.7 的完整仓库目录，包含源码、当前 Blender 模型和 iPhone 主屏幕网页应用。网页已生成，首次发布直接推送即可。
 
 ## 1. 创建空仓库
 
@@ -25,7 +25,7 @@ Git 弹出 GitHub 登录窗口时，使用你在 Edge 中登录的账号完成�
 ```powershell
 git init -b main
 git add .
-git commit -m "Add YuanHaiGao 2.6"
+git commit -m "Add YuanHaiGao 2.7"
 ```
 
 首次提交若提示未设置姓名和邮箱，按 Git 提示设置 `user.name` 和 `user.email` 后重新执行提交。ZIP 版包含工程文件，当前电脑上的仓库还保留本地提交历史。

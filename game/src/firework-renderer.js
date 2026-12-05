@@ -284,14 +284,15 @@ function fountain(p,box,elapsed,seed,count) {
 function trailSegments(shot, distance) {
     if(shot.theme==='crest')return 0;
     if(shot.theme==='blessing')return 1;
-    if(shot.kind==='strobe'||shot.kind==='peony')return 0;
+    if(shot.kind==='strobe')return 0;
     if(distance>120*120)return 1;
-    if(shot.kind==='brocade')return 8;
-    if(shot.kind==='horsetail')return 7;
+    if(shot.kind==='brocade')return 6;
+    if(shot.kind==='horsetail')return 6;
     if(shot.kind==='willow')return 6;
-    if(shot.kind==='fish')return 5;
+    if(shot.kind==='fish')return 3;
     if(shot.kind==='palm')return 5;
-    if(shot.kind==='fallingleaf')return 3;
+    if(shot.kind==='peony')return 2;
+    if(shot.kind==='fallingleaf')return 2;
     return 3;
 }
 
@@ -305,8 +306,8 @@ function starWeight(shot) {
 function starDetail(shot,box) {
     if(shot.theme==='crest')return 2400;
     if(shot.theme==='blessing')return 1400;
-    const density=shot.kind==='strobe'?1.65:shot.kind==='brocade'?1.35:
-        shot.kind==='pistil'?1.25:shot.kind==='fish'?.62:shot.kind==='fallingleaf'?.78:1;
+    const density=shot.kind==='strobe'?1.05:shot.kind==='brocade'?1.08:
+        shot.kind==='fish'?.78:shot.kind==='fallingleaf'?.78:1;
     return Math.round(box.config.richness*density);
 }
 
@@ -323,9 +324,7 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
             const progress=time/shot.flight;
             const rise=1-Math.pow(1-progress,1.6);
             const bend=progress*(.85+.15*progress);
-            const fanned=shot.volley==='fan'||shot.volley==='sweep';
-            const pearl=fanned?burstPalette[shot.colorA]:silver;
-            p.dot(box.x+shot.dx*bend,base+shot.height*rise,box.z+shot.dz*bend,fanned?.72:.23,pearl,fanned?2.1:1.6);
+            p.dot(box.x+shot.dx*bend,base+shot.height*rise,box.z+shot.dz*bend,.23,silver,1.6);
             const rocketDots=box.rocketDots??12;
             for(let j=1;j<=rocketDots;j++) {
                 const fraction=j/rocketDots;
@@ -333,8 +332,7 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
                 const power=(1-fraction*.92)*(.72+.25*Math.sin(j*2.3+shot.seed));
                 const arc=back*(.85+.15*back);
                 p.dot(box.x+shot.dx*arc,base+shot.height*(1-Math.pow(1-back,1.6)),
-                    box.z+shot.dz*arc,fanned?.075+power*.08:.045+power*.045,
-                    fanned?gold:j<4?silver:gold,power*(fanned?1.3:1));
+                    box.z+shot.dz*arc,.045+power*.045,j<4?silver:gold,power);
             }
             continue;
         }
@@ -356,17 +354,17 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
             // slightly detuned. Raising the RGB alone must not leave a white dot.
             let scintillation=1;
             if(shot.kind==='strobe') {
-                const phase=(age*(shot.strobeRate??5.5)*(.86+q.life*.28)+q.phase)%1;
-                const pulse=Math.max(0,1-Math.abs(phase-.19)/.19);
-                if(pulse<.08)continue;
-                scintillation=.65+pulse*1.05;
+                const phase=(age*(shot.strobeRate??3.6)*(.86+q.life*.28)+q.phase)%1;
+                const pulse=Math.max(0,1-Math.abs(phase-.26)/.26);
+                if(pulse<.03)continue;
+                scintillation=(.80+q.tint*.22)*pulse*pulse*(3-2*pulse);
             } else if(shot.kind==='fish'&&!fishPearl) {
                 const phase=(age*(3.2+q.life*2.3)+q.phase)%1;
                 if(phase<.13)continue;
                 scintillation=.65+.35*Math.sin(age*31+q.phase*30)**2;
             } else if(shot.kind==='brocade') {
                 const glint=Math.max(0,Math.sin(age*(14+q.life*18)+q.phase*29));
-                scintillation=.36+.92*glint**4;
+                scintillation=.42+.46*glint**4;
             } else if(shot.kind==='fallingleaf') {
                 scintillation=.55+.40*Math.sin(age*(3+q.life*2)+q.phase*13)**2;
             }
@@ -377,9 +375,9 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
             const turn=Math.max(0,Math.min(1,(age-shot.turn)/.42));
             burstColour.lerp(burstPalette[inner?shot.colorA:shot.colorB],turn);
             if(shot.kind==='brocade') {
-                const cool=Math.max(0,(age/life-.4)/.6);
-                burstColour.copy(shot.metal==='silver'||q.tint>.86?silver:gold)
-                    .lerp(emberGold,cool*(shot.metal==='silver'?.24:.68));
+                const cool=Math.max(0,Math.min(1,(age/life-.24)/.76));
+                burstColour.copy(shot.metal==='silver'?silver:gold)
+                    .lerp(emberGold,cool*(shot.metal==='silver'?.60:.82));
             } else if(shot.kind==='fish') {
                 if(fishPearl)burstColour.copy(burstPalette[[0,1,7][Math.floor(i/7)%3]]);
                 else burstColour.copy(silver).lerp(gold,Math.min(.42,age/life*.42));
@@ -392,8 +390,8 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
             const thick=shot.kind==='palm'||primarySplit;
             const diameter=shot.theme==='crest'?.07+q.size*.03:
                 shot.theme==='blessing'?.10+q.size*.045:
-                shot.kind==='fish'?(fishPearl?.24+q.size*.09:.11+q.size*.065):
-                shot.kind==='strobe'?.20+q.size*.09:
+                shot.kind==='fish'?(fishPearl?.16+q.size*.07:.11+q.size*.055):
+                shot.kind==='strobe'?.13+q.size*.07:
                 shot.kind==='fallingleaf'?.11+q.size*.05:
                 (thick ? .23 : .13)+q.size*(thick ? .10 : .075);
             p.dot(cx+starHead.x,cy+starHead.y,cz+starHead.z,diameter,burstColour,power*1.35);
@@ -404,7 +402,7 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
                 const before=Math.max(0,age-tail*segment/starSegments);
                 writeFireworkStar(shot,i,count,before,pattern?.[i],right,starOlder);
                 const taper=(1-(segment-.5)/(starSegments+1))**1.6;
-                const cooling=shot.kind==='fish'?.12:shot.kind==='brocade'?.45:.75;
+                const cooling=shot.kind==='fish'?.24:.75;
                 tailColour.copy(burstColour).lerp(emberGold,.15+segment/starSegments*cooling);
                 const fishGap=shot.kind==='fish'&&!fishPearl&&((before*8.3+q.phase)%1)>.79;
                 if(!fishGap)p.trail(cx+starOlder.x,cy+starOlder.y,cz+starOlder.z,

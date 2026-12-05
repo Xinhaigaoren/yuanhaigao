@@ -105,6 +105,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     const aerialUpgradeNotice = '升空礼花需要房主更新到 2.3，当前房间仍可使用烟花棒和烟花箱。';
     const patternUpgradeNotice = '2027 和校徽礼花需要房主更新到 2.4，当前房间可继续使用原有礼花。';
     const showUpgradeNotice = '祝福和超长混合礼花需要房主更新到 2.5。';
+    const naturalUpgradeNotice = '双层、锦冠、闪星和游星礼花需要房主更新到 2.6。';
     const legacyEquipment = new Map();
     const hostTag = 'yhg.lanHost.' + location.origin;
     let hostKey = '', desktopInvite = '';
@@ -115,7 +116,8 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         const loopback = roomUrl && /^(?:127\.|localhost$|\[::1\]$)/i.test(new URL(roomUrl).hostname);
         const invite = loopback ? desktopInvite : roomUrl;
         ui.render({phase, admin, id, status, native:isApp, hostBridge:!!window.YhgLan, url:invite, hosting, itemsSupported,
-            aerialSupported:itemsVersion >= 2, patternSupported:itemsVersion >= 3, showSupported:itemsVersion >= 4});
+            aerialSupported:itemsVersion >= 2, patternSupported:itemsVersion >= 3, showSupported:itemsVersion >= 4,
+            naturalSupported:itemsVersion >= 5});
     }
     function setPhase(value, message) { phase = value; status = message; render(); }
     function clock(value, now) {
@@ -338,6 +340,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     }
     function itemUpgradeNotice(item) {
         const shape = fireworkItems[item]?.shape;
+        if (['pistil','brocade','strobe','fish'].includes(shape) && itemsVersion < 5) return naturalUpgradeNotice;
         if ((shape === 'blessing' || shape === 'medley') && itemsVersion < 4) return showUpgradeNotice;
         if ((shape === 'year2027' || shape === 'crest') && itemsVersion < 3) return patternUpgradeNotice;
         if (shape && shape !== 'fountain' && itemsVersion < 2) return aerialUpgradeNotice;
@@ -357,7 +360,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     async function say(text) {
         if (phase === 'offline') {
             if (text.toLowerCase() === '/help') {
-                ui.notify('输入 /give @s 烟花棒，或 /give @s 祝福礼花 1 特大。球形、爱心、星形、2027、校徽、祝福礼花可选小、中、大、特大。/give @s 混合礼花 1 超长 领取三分钟混合礼花；/give @s 烟花箱 3 领取喷射箱。');
+                ui.notify('输入 /give @s 烟花棒，或 /give @s 锦冠礼花 1 特大。球形、爱心、星形、2027、校徽、祝福、双层、锦冠、闪星、游星礼花可选小、中、大、特大。/give @s 混合礼花 1 超长 领取三分钟混合礼花；/give @s 烟花箱 3 领取喷射箱。');
                 return true;
             }
             if (!text.startsWith('/')) { ui.notify('请输入以 / 开头的单机指令。'); return false; }

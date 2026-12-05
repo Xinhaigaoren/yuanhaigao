@@ -59,6 +59,8 @@ export function createLanInterface(actions) {
           <option value="星形礼花">星形</option>
           <option value="2027礼花" data-new-pattern>2027</option><option value="校徽礼花" data-new-pattern>校徽</option>
           <option value="祝福礼花" data-new-show>前程似锦</option><option value="混合礼花" data-new-show>超长混合</option>
+          <option value="双层礼花" data-new-natural>双色双层</option><option value="锦冠礼花" data-new-natural>锦冠金丝</option>
+          <option value="闪星礼花" data-new-natural>闪星</option><option value="游星礼花" data-new-natural>游星</option>
         </select></label>
         <label>规格<select id="lan-give-size" aria-label="礼花规格">
           <option value="小">小</option><option value="中" selected>中</option>
@@ -187,7 +189,7 @@ export function createLanInterface(actions) {
     return {append, notify, setOpen,
         setAddress(value) { address.value = value; },
         primeCommand() { if (!input.value) input.value = '/'; },
-        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported, patternSupported, showSupported}) {
+        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported, patternSupported, showSupported, naturalSupported}) {
             const joined = phase === 'joined' || phase === 'retry';
             const busy = phase === 'joining' || phase === 'leaving';
             const solo = phase === 'offline';
@@ -216,13 +218,19 @@ export function createLanInterface(actions) {
             for (const option of byId('lan-give-shape').querySelectorAll('[data-new-show]')) {
                 option.disabled = !solo && !showSupported;
             }
+            for (const option of byId('lan-give-shape').querySelectorAll('[data-new-natural]')) {
+                option.disabled = !solo && !naturalSupported;
+            }
             if (!solo && !patternSupported &&
                 ['2027礼花','校徽礼花'].includes(byId('lan-give-shape').value)) byId('lan-give-shape').value = '球形礼花';
             if (!solo && !showSupported &&
                 ['祝福礼花','混合礼花'].includes(byId('lan-give-shape').value)) byId('lan-give-shape').value = '球形礼花';
+            if (!solo && !naturalSupported &&
+                ['双层礼花','锦冠礼花','闪星礼花','游星礼花'].includes(byId('lan-give-shape').value)) byId('lan-give-shape').value = '球形礼花';
             syncGiveSize();
             byId('lan-command-help').textContent = solo ? '填好后点发送。/help 查看用法。' :
-                showSupported ? '把 @s 换成玩家编号可以赠送道具。混合礼花约 3 分钟。/help 查看房主指令。' :
+                naturalSupported ? '把 @s 换成玩家编号可以赠送道具。混合礼花约 3 分钟。/help 查看房主指令。' :
+                showSupported ? '把 @s 换成玩家编号可以赠送道具。双层、锦冠、闪星和游星礼花需要房主更新到 2.6。' :
                 patternSupported ? '把 @s 换成玩家编号可以赠送道具。祝福和超长混合礼花需要房主更新到 2.5。' :
                 aerialSupported ? '把 @s 换成玩家编号可以赠送道具。2027 和校徽礼花需要房主更新到 2.4。' :
                 itemsSupported ? '当前房间支持烟花棒和喷射箱。升空礼花需要房主更新到 2.3。' :

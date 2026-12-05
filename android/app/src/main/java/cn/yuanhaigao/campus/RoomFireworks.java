@@ -12,8 +12,8 @@ final class RoomFireworks {
     static final String NONE = "none", STICK = "sparkler", BOX = "firework_box";
     static final String MEDLEY = "aerial_medley_long";
     static final int MEDLEY_MS = 180000;
-    static final String[] SHAPES = {"sphere", "heart", "star", "year2027", "crest", "blessing"};
-    static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "2027礼花", "校徽礼花", "祝福礼花"};
+    static final String[] SHAPES = {"sphere", "heart", "star", "year2027", "crest", "blessing", "pistil", "brocade", "strobe", "fish"};
+    static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "2027礼花", "校徽礼花", "祝福礼花", "双层礼花", "锦冠礼花", "闪星礼花", "游星礼花"};
     static final String[] SIZES = {"small", "medium", "large", "grand"};
     static final String[] SIZE_NAMES = {"小型", "中型", "大型", "特大"};
     static final int[] DURATION_MS = {10000, 18000, 30000, 45000};
@@ -67,7 +67,7 @@ final class RoomFireworks {
                     throw bad("每人最多携带 64 个烟花箱和礼花箱");
                 if (BOX.equals(item)) boxes+=count;
                 else aerial[aerialIndex(item)]+=count;
-            } else throw bad("未知物品，可选烟花棒、烟花箱、球形、爱心、星形、2027、校徽、祝福或混合礼花");
+            } else throw bad("未知物品，可选烟花棒、烟花箱、球形、爱心、星形、2027、校徽、祝福、双层、锦冠、闪星、游星或混合礼花");
             version++; return true;
         }
         void equip(String item) throws RoomState.Fault {
@@ -139,6 +139,11 @@ final class RoomFireworks {
         if ("2027".equals(word) || "2027烟花".equals(word)) return "aerial_year2027";
         if ("海高校徽".equals(word) || "校徽烟花".equals(word)) return "aerial_crest";
         if ("前程似锦".equals(word) || "祝福烟花".equals(word)) return "aerial_blessing";
+        if ("花心礼花".equals(word) || "双色双层".equals(word) || "双色双层礼花".equals(word) ||
+                "双层烟花".equals(word)) return "aerial_pistil";
+        if ("金丝礼花".equals(word) || "锦冠烟花".equals(word)) return "aerial_brocade";
+        if ("闪星烟花".equals(word)) return "aerial_strobe";
+        if ("游鱼礼花".equals(word) || "游星烟花".equals(word)) return "aerial_fish";
         if ("混合礼花".equals(word) || "超长礼花".equals(word) || "混合烟花".equals(word) ||
                 "超长混合礼花".equals(word) || "medley".equals(word)) return MEDLEY;
         for (int i = 0; i < SHAPE_NAMES.length; i++) {

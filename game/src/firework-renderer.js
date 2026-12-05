@@ -55,6 +55,28 @@ function shapePath(c, shape) {
                 c.lineTo(x+Math.cos(a)*r,y+Math.sin(a)*r);
             }
         }
+    } else if (shape==='pistil') {
+        for(const r of [24,53])for(let i=0;i<12;i++) {
+            const a=i*Math.PI/6;
+            c.moveTo(Math.cos(a)*r*.62,Math.sin(a)*r*.62);
+            c.lineTo(Math.cos(a)*r,Math.sin(a)*r);
+        }
+    } else if (shape==='brocade') {
+        for(let i=0;i<9;i++) {
+            const a=(i/8-1)*Math.PI, x=Math.cos(a)*53, y=Math.sin(a)*48;
+            c.moveTo(0,-22);c.quadraticCurveTo(x,y-22,x*.86,y+39);
+        }
+    } else if (shape==='strobe') {
+        for(const [x,y,r] of [[-30,-25,19],[30,-31,25],[0,27,29],[44,29,12]]) {
+            c.moveTo(x-r,y);c.lineTo(x-r*.2,y-r*.2);c.lineTo(x,y-r);
+            c.lineTo(x+r*.2,y-r*.2);c.lineTo(x+r,y);c.lineTo(x+r*.2,y+r*.2);
+            c.lineTo(x,y+r);c.lineTo(x-r*.2,y+r*.2);c.closePath();
+        }
+    } else if (shape==='fish') {
+        for(const [x,y,flip] of [[-15,-35,1],[19,1,-1],[-18,34,1]]) {
+            c.moveTo(x-40,y+10);c.bezierCurveTo(x-18,y+10*flip,x-21,y-18*flip,x+9,y-10*flip);
+            c.bezierCurveTo(x+25,y+10*flip,x+26,y-10*flip,x+46,y-4*flip);
+        }
     } else if (shape === 'heart') {
         c.moveTo(0,46); c.bezierCurveTo(-89,-13,-51,-77,0,-36);
         c.bezierCurveTo(51,-77,89,-13,0,46);
@@ -256,16 +278,20 @@ function fountain(p,box,elapsed,seed,count) {
         p.trail(box.x+dx*last,yAt(last),box.z+dz*last,x,y,z,color,.9*power);
         p.dot(x,y,z,.046+q.spread*.045,color,power);
     }
-    if(elapsed<burnSeconds-1.1)p.dot(box.x,base+.04,box.z,.25,palette[1]);
+    if(elapsed<burnSeconds-1.1&&box.pilotLimit!==0)p.dot(box.x,base+.04,box.z,.25,palette[1]);
 }
 
 function trailSegments(shot, distance) {
     if(shot.theme==='crest')return 0;
     if(shot.theme==='blessing')return 1;
+    if(shot.kind==='strobe'||shot.kind==='peony')return 0;
     if(distance>120*120)return 1;
+    if(shot.kind==='brocade')return 8;
+    if(shot.kind==='horsetail')return 7;
     if(shot.kind==='willow')return 6;
+    if(shot.kind==='fish')return 5;
     if(shot.kind==='palm')return 5;
-    if(shot.kind==='peony')return 2;
+    if(shot.kind==='fallingleaf')return 3;
     return 3;
 }
 
@@ -279,21 +305,27 @@ function starWeight(shot) {
 function starDetail(shot,box) {
     if(shot.theme==='crest')return 2400;
     if(shot.theme==='blessing')return 1400;
-    return box.config.richness;
+    const density=shot.kind==='strobe'?1.65:shot.kind==='brocade'?1.35:
+        shot.kind==='pistil'?1.25:shot.kind==='fish'?.62:shot.kind==='fallingleaf'?.78:1;
+    return Math.round(box.config.richness*density);
 }
 
 function aerial(p,box,elapsed,seed,baseCount,right) {
     const show=box.show||createFireworkShow(box.config,seed);
     const base=box.y+.46;
+    let rocketIndex=0,flashIndex=0;
     for(const shot of show) {
         const time=elapsed-shot.launch;
         if(time<0||time>shot.flight+shot.life)continue;
         const cx=box.x+shot.dx, cy=base+shot.height, cz=box.z+shot.dz;
         if(time<shot.flight) {
+            if(rocketIndex++>=(box.rocketLimit??Infinity))continue;
             const progress=time/shot.flight;
             const rise=1-Math.pow(1-progress,1.6);
             const bend=progress*(.85+.15*progress);
-            p.dot(box.x+shot.dx*bend,base+shot.height*rise,box.z+shot.dz*bend,.23,silver,1.6);
+            const fanned=shot.volley==='fan'||shot.volley==='sweep';
+            const pearl=fanned?burstPalette[shot.colorA]:silver;
+            p.dot(box.x+shot.dx*bend,base+shot.height*rise,box.z+shot.dz*bend,fanned?.72:.23,pearl,fanned?2.1:1.6);
             const rocketDots=box.rocketDots??12;
             for(let j=1;j<=rocketDots;j++) {
                 const fraction=j/rocketDots;
@@ -301,12 +333,13 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
                 const power=(1-fraction*.92)*(.72+.25*Math.sin(j*2.3+shot.seed));
                 const arc=back*(.85+.15*back);
                 p.dot(box.x+shot.dx*arc,base+shot.height*(1-Math.pow(1-back,1.6)),
-                    box.z+shot.dz*arc,.045+power*.045,j<4?silver:gold,power);
+                    box.z+shot.dz*arc,fanned?.075+power*.08:.045+power*.045,
+                    fanned?gold:j<4?silver:gold,power*(fanned?1.3:1));
             }
             continue;
         }
         const age=time-shot.flight;
-        if(age<.085)p.dot(cx,cy,cz,.8*(1-age/.085)+.13,silver,1.75);
+        if(age<.085&&flashIndex++<(box.flashLimit??Infinity))p.dot(cx,cy,cz,.8*(1-age/.085)+.13,silver,1.75);
         const scale=box.detailScale??1;
         const count=Math.max(0,Math.floor(Math.min(starDetail(shot,box)*scale,baseCount*starWeight(shot)*scale)));
         const pattern=shot.theme&&count>0?sampleFireworkPattern(shot.theme,count):null;
@@ -316,30 +349,65 @@ function aerial(p,box,elapsed,seed,baseCount,right) {
             const life=shot.life*((shot.theme ? .9 : .67)+q.life*(shot.theme ? .1 : .33));
             if(age>life)continue;
             if(shot.kind==='crossette'&&age<shot.splitAge&&i%4!==0)continue;
+            const inner=shot.kind==='pistil'&&i<Math.ceil(count*.28);
+            if(inner&&age<(shot.innerDelay??.1))continue;
+            const fishPearl=shot.kind==='fish'&&i%7===0;
+            // Strobe stars have a real dark interval, independently phased and
+            // slightly detuned. Raising the RGB alone must not leave a white dot.
+            let scintillation=1;
+            if(shot.kind==='strobe') {
+                const phase=(age*(shot.strobeRate??5.5)*(.86+q.life*.28)+q.phase)%1;
+                const pulse=Math.max(0,1-Math.abs(phase-.19)/.19);
+                if(pulse<.08)continue;
+                scintillation=.65+pulse*1.05;
+            } else if(shot.kind==='fish'&&!fishPearl) {
+                const phase=(age*(3.2+q.life*2.3)+q.phase)%1;
+                if(phase<.13)continue;
+                scintillation=.65+.35*Math.sin(age*31+q.phase*30)**2;
+            } else if(shot.kind==='brocade') {
+                const glint=Math.max(0,Math.sin(age*(14+q.life*18)+q.phase*29));
+                scintillation=.36+.92*glint**4;
+            } else if(shot.kind==='fallingleaf') {
+                scintillation=.55+.40*Math.sin(age*(3+q.life*2)+q.phase*13)**2;
+            }
             writeFireworkStar(shot,i,count,age,pattern?.[i],right,starHead);
             let colour=shot.colorA;
-            if(shot.twoTone&&i%4===0)colour=shot.colorB;
+            if(inner||shot.kind!=='pistil'&&shot.twoTone&&i%4===0)colour=shot.colorB;
             burstColour.copy(burstPalette[colour]);
             const turn=Math.max(0,Math.min(1,(age-shot.turn)/.42));
-            burstColour.lerp(burstPalette[shot.colorB],turn);
+            burstColour.lerp(burstPalette[inner?shot.colorA:shot.colorB],turn);
+            if(shot.kind==='brocade') {
+                const cool=Math.max(0,(age/life-.4)/.6);
+                burstColour.copy(shot.metal==='silver'||q.tint>.86?silver:gold)
+                    .lerp(emberGold,cool*(shot.metal==='silver'?.24:.68));
+            } else if(shot.kind==='fish') {
+                if(fishPearl)burstColour.copy(burstPalette[[0,1,7][Math.floor(i/7)%3]]);
+                else burstColour.copy(silver).lerp(gold,Math.min(.42,age/life*.42));
+            }
             const fade=Math.min(1,Math.max(0,(life-age)/(.45+q.life*.55)));
             const twinkle=shot.kind==='willow'? .7+.3*Math.sin(age*34+q.phase*20)**2:
                 .88+.12*Math.sin(age*21+q.phase*20);
-            const power=fade*twinkle;
+            const power=fade*twinkle*scintillation;
             const primarySplit=shot.kind==='crossette'&&age<shot.splitAge;
             const thick=shot.kind==='palm'||primarySplit;
             const diameter=shot.theme==='crest'?.07+q.size*.03:
                 shot.theme==='blessing'?.10+q.size*.045:
+                shot.kind==='fish'?(fishPearl?.24+q.size*.09:.11+q.size*.065):
+                shot.kind==='strobe'?.20+q.size*.09:
+                shot.kind==='fallingleaf'?.11+q.size*.05:
                 (thick ? .23 : .13)+q.size*(thick ? .10 : .075);
             p.dot(cx+starHead.x,cy+starHead.y,cz+starHead.z,diameter,burstColour,power*1.35);
             starPrevious.copy(starHead);
             const tail=shot.tail*(.65+q.spread*.7);
-            for(let segment=1;segment<=segments;segment++) {
-                const before=Math.max(0,age-tail*segment/segments);
+            const starSegments=fishPearl?1:inner?Math.min(1,segments):segments;
+            for(let segment=1;segment<=starSegments;segment++) {
+                const before=Math.max(0,age-tail*segment/starSegments);
                 writeFireworkStar(shot,i,count,before,pattern?.[i],right,starOlder);
-                const taper=(1-(segment-.5)/(segments+1))**1.6;
-                tailColour.copy(burstColour).lerp(emberGold,.15+segment/segments*.75);
-                p.trail(cx+starOlder.x,cy+starOlder.y,cz+starOlder.z,
+                const taper=(1-(segment-.5)/(starSegments+1))**1.6;
+                const cooling=shot.kind==='fish'?.12:shot.kind==='brocade'?.45:.75;
+                tailColour.copy(burstColour).lerp(emberGold,.15+segment/starSegments*cooling);
+                const fishGap=shot.kind==='fish'&&!fishPearl&&((before*8.3+q.phase)%1)>.79;
+                if(!fishGap)p.trail(cx+starOlder.x,cy+starOlder.y,cz+starOlder.z,
                     cx+starPrevious.x,cy+starPrevious.y,cz+starPrevious.z,tailColour,power*taper);
                 starPrevious.copy(starOlder);
             }
@@ -443,16 +511,22 @@ export function createFireworkRenderer(scene,camera) {
             nearby.sort((a,b)=>a.distance-b.distance);
             let starWork=0,tailWork=0,rocketWork=0;
             for(const [index,b] of nearby.entries()) {
-                b.starWork=b.tailWork=b.rockets=0;
+                b.starWork=b.tailWork=b.rockets=b.flashes=b.pilots=0;
                 b.detailScale=index<4?1:index<12?.45:.22;
                 if(b.distance>120*120)b.detailScale=Math.min(b.detailScale,.35);
                 b.baseDetail=b.config.richness;
                 const elapsed=Math.max(0,(now-b.litAt)*.001);
+                if(b.shape==='fountain') {
+                    b.starWork=b.tailWork=1;
+                    b.baseDetail=index<5?(b.distance<24*24?120:70):index<12?36:10;
+                    b.pilots=elapsed<burnSeconds-1.1?1:0;
+                }
                 for(const shot of b.show) {
                     const time=elapsed-shot.launch;
                     if(time<0||time>shot.flight+shot.life)continue;
                     if(time<shot.flight)b.rockets++;
                     else {
+                        if(time-shot.flight<.085)b.flashes++;
                         const weight=starWeight(shot)*b.detailScale;
                         b.starWork+=weight;b.tailWork+=weight*trailSegments(shot,b.distance);
                         b.baseDetail=Math.max(b.baseDetail,Math.ceil(starDetail(shot,b)/starWeight(shot)));
@@ -460,26 +534,37 @@ export function createFireworkRenderer(scene,camera) {
                 }
                 starWork+=b.starWork;tailWork+=b.tailWork;rocketWork+=b.rockets;
             }
-            const available=Math.max(0,3100-(fx?.counts().particles||0));
-            const rocketDots=Math.min(12,Math.max(2,Math.floor(available*.4/Math.max(1,rocketWork))-1));
-            let rocketHeads=rocketWork*(1+rocketDots);
-            for(const [i,b] of nearby.entries()){
+            const available=Math.max(0,3200-(fx?.counts().particles||0));
+            // Reserve every non-star head explicitly. A synchronized fan can have
+            // far more flash heads than the old fixed one-hundred-point margin.
+            let fixedBudget=available;
+            for(const b of nearby) {
+                b.flashLimit=Math.min(b.flashes,fixedBudget);fixedBudget-=b.flashLimit;
+                b.pilotLimit=Math.min(b.pilots,fixedBudget);fixedBudget-=b.pilotLimit;
+            }
+            let rocketQuota=Math.min(rocketWork,Math.floor(fixedBudget*.4));
+            const visibleRockets=rocketQuota;
+            const rocketDots=visibleRockets?Math.min(12,Math.max(0,
+                Math.floor(fixedBudget*.4/visibleRockets)-1)):0;
+            for(const b of nearby) {
+                b.rocketLimit=Math.min(b.rockets,rocketQuota);rocketQuota-=b.rocketLimit;
+                b.fixedHeads=b.flashLimit+b.pilotLimit+b.rocketLimit*(1+rocketDots);
+            }
+            let reservedHeads=nearby.reduce((sum,b)=>sum+b.fixedHeads,0);
+            for(const b of nearby){
                 const elapsed=Math.max(0,(now-b.litAt)*.001);
+                const usage=fx?.counts()||{particles:0,trails:0};
+                const heads=Math.floor(Math.max(0,3200-usage.particles-reservedHeads)/Math.max(1,starWork));
+                const tails=Math.floor(Math.max(0,12000-usage.trails)/Math.max(1,tailWork));
+                const count=Math.max(0,Math.min(b.baseDetail,heads,tails));
                 if(b.shape==='fountain') {
-                    const count=i<5?(b.distance<24*24?120:70):i<12?36:10;
                     fountain(effect(),b,elapsed,b.seed,count);
                 } else {
-                    const detail=b.baseDetail;
-                    const usage=fx?.counts()||{particles:0,trails:0};
-                    const heads=Math.floor(Math.max(0,3100-usage.particles-rocketHeads)/Math.max(1,starWork));
-                    const tails=Math.floor(Math.max(0,11600-usage.trails)/Math.max(1,tailWork));
-                    const count=Math.max(0,Math.min(detail,heads,tails));
                     b.rocketDots=rocketDots;
                     aerial(effect(),b,elapsed,b.seed,count,right);
                     aerialBoxes++;
-                    starWork-=b.starWork;tailWork-=b.tailWork;
-                    rocketHeads-=b.rockets*(1+rocketDots);
                 }
+                starWork-=b.starWork;tailWork-=b.tailWork;reservedHeads-=b.fixedHeads;
                 liveBoxes++;
             }
             if(liveBoxes)activeMs=aerialBoxes?33:55;

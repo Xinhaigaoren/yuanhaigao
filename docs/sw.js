@@ -1,6 +1,6 @@
 const scope = new URL('./', self.location.href);
 const PREFIX = 'yhg-iphone-' + scope.pathname + '-';
-const CACHE = PREFIX + 'b2bdbad5304523a5';
+const CACHE = PREFIX + 'ed925bf2fc8e3713';
 const HOME = new URL('index.html', scope).href;
 const files = ['index.html', 'manifest.webmanifest', 'install.js', 'iphone.css',
     'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];

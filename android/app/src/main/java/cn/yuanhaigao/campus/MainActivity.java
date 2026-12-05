@@ -49,7 +49,7 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " YuanHaiGaoApp/2.5");
+        settings.setUserAgentString(settings.getUserAgentString() + " YuanHaiGaoApp/2.6");
         game.setWebViewClient(new CampusClient());
         game.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) publishViewport();

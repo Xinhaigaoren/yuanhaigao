@@ -1,4 +1,5 @@
 import {fireworkItems, fireworkDuration, fireworkItem, isFireworkBox, aerialShapes} from './firework-items.js';
+import {crestPaths} from './crest-outline.js';
 
 const key = 'yhg.handItems.v1';
 const names = {none:'空手', sparkler:'烟花棒',
@@ -14,6 +15,10 @@ const icons = {
     heart:'<path d="M12 20S3 14.2 3 8.9C3 3.8 9.5 3.2 12 7.5c2.5-4.3 9-3.7 9 1.4C21 14.2 12 20 12 20Z"/>',
     star:'<path d="m12 2.6 2.9 6 6.6 1-4.8 4.6 1.1 6.6-5.8-3.1-5.8 3.1 1.1-6.6L2.5 9.6l6.6-1Z"/>',
     ring:'<ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/><path d="m4 4 1 2m14 12 1 2M17 3l-1 2"/>',
+    year2027:'<text x="12" y="16" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.1" font-weight="750" font-family="system-ui,sans-serif">2027</text><path d="M12 2v3M4 4l2 2m12 0 2-2M3 11H1m22 0h-2M5 20l2-2m10 0 2 2"/>',
+    crest:crestPaths.map(path => '<polyline points="' +
+        path.map(([x,y]) => (12+x*10).toFixed(3)+','+(12-y*10).toFixed(3)).join(' ') +
+        '" fill="none" stroke="currentColor" stroke-width=".8"/>').join(''),
 };
 
 function inventory(value) {

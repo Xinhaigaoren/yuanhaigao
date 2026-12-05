@@ -10,12 +10,12 @@ final class RoomFireworks {
     static final int MAX_PLACED = 32;
     static final int FOUNTAIN_MS = 6000;
     static final String NONE = "none", STICK = "sparkler", BOX = "firework_box";
-    static final String[] SHAPES = {"sphere", "heart", "star", "ring"};
-    static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "圆环礼花"};
+    static final String[] SHAPES = {"sphere", "heart", "star", "ring", "year2027", "crest"};
+    static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "圆环礼花", "2027礼花", "校徽礼花"};
     static final String[] SIZES = {"small", "medium", "large", "grand"};
     static final String[] SIZE_NAMES = {"小型", "中型", "大型", "特大"};
     static final int[] DURATION_MS = {10000, 18000, 30000, 45000};
-    static final String[] AERIAL_ITEMS = new String[16];
+    static final String[] AERIAL_ITEMS = new String[SHAPES.length * SIZES.length];
     static {
         for (int shape = 0; shape < SHAPES.length; shape++) {
             for (int size = 0; size < SIZES.length; size++) {
@@ -63,7 +63,7 @@ final class RoomFireworks {
                     throw bad("每人最多携带 64 个烟花箱和礼花箱");
                 if (BOX.equals(item)) boxes+=count;
                 else aerial[aerialIndex(item)]+=count;
-            } else throw bad("未知物品，可选烟花棒、烟花箱或球形、爱心、星形、圆环礼花");
+            } else throw bad("未知物品，可选烟花棒、烟花箱或球形、爱心、星形、圆环、2027、校徽礼花");
             version++; return true;
         }
         void equip(String item) throws RoomState.Fault {
@@ -131,6 +131,8 @@ final class RoomFireworks {
         if ("烟花箱".equals(word)) return BOX;
         if ("空手".equals(word)) return NONE;
         if ("礼花".equals(word) || "升空烟花".equals(word)) return "aerial_sphere";
+        if ("2027".equals(word) || "2027烟花".equals(word)) return "aerial_year2027";
+        if ("海高校徽".equals(word) || "校徽烟花".equals(word)) return "aerial_crest";
         for (int i = 0; i < SHAPE_NAMES.length; i++) {
             if (SHAPE_NAMES[i].equals(word)) return AERIAL_ITEMS[i * 4 + 1];
         }

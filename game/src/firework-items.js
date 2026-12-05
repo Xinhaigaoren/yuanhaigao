@@ -4,8 +4,9 @@ export const fireworkSizes = {
     large: {name:'大', shots:16, duration:30000, height:28, radius:7, richness:150},
     grand: {name:'特大', shots:28, duration:45000, height:34, radius:9, richness:190},
 };
-export const aerialShapes = ['sphere', 'heart', 'star', 'ring'];
-const shapeNames = {sphere:'球形礼花', heart:'爱心礼花', star:'星形礼花', ring:'圆环礼花'};
+export const aerialShapes = ['sphere', 'heart', 'star', 'ring', 'year2027', 'crest'];
+const shapeNames = {sphere:'球形礼花', heart:'爱心礼花', star:'星形礼花', ring:'圆环礼花',
+    year2027:'2027礼花', crest:'校徽礼花'};
 export const fireworkItems = {firework_box:{name:'烟花箱', shape:'fountain', duration:6000}};
 for (const shape of aerialShapes) {
     for (const [size, spec] of Object.entries(fireworkSizes)) {
@@ -31,7 +32,9 @@ export function fireworkItem(alias, sizeWord) {
     if (word === 'firework_box' || word === '烟花箱') return sizeWord === undefined ? 'firework_box' : undefined;
     let item = Object.keys(fireworkItems).find(id => id === word || fireworkItems[id].name === word);
     if (!item) {
-        const shape = word === '礼花' || word === '升空烟花' ? 'sphere' :
+        const aliases = {礼花:'sphere', 升空烟花:'sphere', '2027':'year2027', '2027烟花':'year2027',
+            校徽烟花:'crest', 海高校徽:'crest'};
+        const shape = Object.hasOwn(aliases, word) ? aliases[word] :
             aerialShapes.find(value => shapeNames[value] === word);
         if (shape) item = 'aerial_' + shape;
     }

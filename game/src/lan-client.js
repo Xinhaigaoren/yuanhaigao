@@ -103,6 +103,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     let inventoryVersion = -1, inventory = null, itemsSupported = false, itemsVersion = 0, nextItemRequest = 0;
     const upgradeNotice = '这个房间需要更新到 2.2 才能领用烟花道具。';
     const aerialUpgradeNotice = '升空礼花需要房主更新到 2.3，当前房间仍可使用烟花棒和烟花箱。';
+    const patternUpgradeNotice = '2027 和校徽礼花需要房主更新到 2.4，当前房间可继续使用原有礼花。';
     const hostTag = 'yhg.lanHost.' + location.origin;
     let hostKey = '', desktopInvite = '';
     const ui = createLanInterface({open:onPanel, join, say, leave:disconnect});
@@ -112,7 +113,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         const loopback = roomUrl && /^(?:127\.|localhost$|\[::1\]$)/i.test(new URL(roomUrl).hostname);
         const invite = loopback ? desktopInvite : roomUrl;
         ui.render({phase, admin, id, status, native:isApp, hostBridge:!!window.YhgLan, url:invite, hosting, itemsSupported,
-            aerialSupported:itemsVersion >= 2});
+            aerialSupported:itemsVersion >= 2, patternSupported:itemsVersion >= 3});
     }
     function setPhase(value, message) { phase = value; status = message; render(); }
     function clock(value, now) {
@@ -324,11 +325,17 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         queuedWorld = queuedWorld.then(run, run);
         return queuedWorld;
     }
+    function itemUpgradeNotice(item) {
+        const shape = fireworkItems[item]?.shape;
+        if ((shape === 'year2027' || shape === 'crest') && itemsVersion < 3) return patternUpgradeNotice;
+        if (shape && shape !== 'fountain' && itemsVersion < 2) return aerialUpgradeNotice;
+        return '';
+    }
     function sendItemAction(change) {
         if (!change) return Promise.resolve(false);
-        if (change.kind === 'equip' && isFireworkBox(change.item) &&
-            fireworkItems[change.item].shape !== 'fountain' && itemsVersion < 2) {
-            ui.notify(aerialUpgradeNotice); return Promise.resolve(false);
+        const notice = change.kind === 'equip' && itemUpgradeNotice(change.item);
+        if (notice) {
+            ui.notify(notice); return Promise.resolve(false);
         }
         if (change.kind === 'equip') return queueItem('world',{kind:'equip',item:change.item});
         if (change.kind === 'place') return queueItem('world',{kind:'place',x:change.x,y:change.y,z:change.z});
@@ -338,7 +345,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     async function say(text) {
         if (phase === 'offline') {
             if (text.toLowerCase() === '/help') {
-                ui.notify('输入 /give @s 烟花棒，或 /give @s 爱心礼花 2 特大。礼花有球形、爱心、星形、圆环，规格可选小、中、大、特大。/give @s 烟花箱 3 可领取喷射烟花箱。');
+                ui.notify('输入 /give @s 烟花棒，或 /give @s 2027礼花 1 特大。礼花有球形、爱心、星形、圆环、2027、校徽，规格可选小、中、大、特大。/give @s 烟花箱 3 可领取喷射烟花箱。');
                 return true;
             }
             if (!text.startsWith('/')) { ui.notify('请输入以 / 开头的单机指令。'); return false; }
@@ -347,12 +354,11 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             return typeof result === 'string' || result?.ok === true;
         }
         if (!connected()) return false;
-        if (/^\/give(?:\s|$)/i.test(text) && itemsVersion < 2) {
+        if (/^\/give(?:\s|$)/i.test(text)) {
             const [, ,alias, ,size] = text.trim().split(/\s+/);
             const item = fireworkItem(alias,size);
-            if (item && isFireworkBox(item) && fireworkItems[item].shape !== 'fountain') {
-                ui.notify(aerialUpgradeNotice); return false;
-            }
+            const notice = itemUpgradeNotice(item);
+            if (notice) { ui.notify(notice); return false; }
         }
         if (/^\/give(?:\s|$)/i.test(text) && (admin || itemsSupported)) return queueItem('say',{text});
         const at = generation;

@@ -57,6 +57,7 @@ export function createLanInterface(actions) {
         <label>礼花形状<select id="lan-give-shape" aria-label="礼花形状">
           <option value="球形礼花">球形</option><option value="爱心礼花">爱心</option>
           <option value="星形礼花">星形</option><option value="圆环礼花">圆环</option>
+          <option value="2027礼花" data-new-pattern>2027</option><option value="校徽礼花" data-new-pattern>校徽</option>
         </select></label>
         <label>规格<select id="lan-give-size" aria-label="礼花规格">
           <option value="小">小</option><option value="中" selected>中</option>
@@ -175,7 +176,7 @@ export function createLanInterface(actions) {
     return {append, notify, setOpen,
         setAddress(value) { address.value = value; },
         primeCommand() { if (!input.value) input.value = '/'; },
-        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported}) {
+        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported, patternSupported}) {
             const joined = phase === 'joined' || phase === 'retry';
             const busy = phase === 'joining' || phase === 'leaving';
             const solo = phase === 'offline';
@@ -198,8 +199,14 @@ export function createLanInterface(actions) {
             byId('lan-commands').hidden = !(solo || (joined && admin));
             byId('lan-give-choices').hidden = !solo && !itemsSupported;
             byId('lan-give-aerial').hidden = !solo && !aerialSupported;
+            for (const option of byId('lan-give-shape').querySelectorAll('[data-new-pattern]')) {
+                option.disabled = !solo && !patternSupported;
+            }
+            if (!solo && !patternSupported &&
+                ['2027礼花','校徽礼花'].includes(byId('lan-give-shape').value)) byId('lan-give-shape').value = '球形礼花';
             byId('lan-command-help').textContent = solo ? '填好后点发送。/help 查看用法。' :
-                aerialSupported ? '把 @s 换成玩家编号可以赠送道具。/help 查看房主指令。' :
+                patternSupported ? '把 @s 换成玩家编号可以赠送道具。/help 查看房主指令。' :
+                aerialSupported ? '把 @s 换成玩家编号可以赠送道具。2027 和校徽礼花需要房主更新到 2.4。' :
                 itemsSupported ? '当前房间支持烟花棒和喷射箱。升空礼花需要房主更新到 2.3。' :
                 '/help 查看房主指令。领用烟花需要房主更新到 2.2。';
             chatButton.hidden = !joined;

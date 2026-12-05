@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {mergeGeometries} from '../vendor/three/examples/jsm/utils/BufferGeometryUtils.js';
 import {fireworkItems, fireworkConfig, isFireworkBox} from './firework-items.js';
+import {fireworkPatternPaths, sampleFireworkPattern} from './firework-patterns.js';
 
 const burnSeconds = 6;
 const maxHeld = 51;
@@ -39,7 +40,13 @@ function stickGeometry() {
 
 function shapePath(c, shape) {
     c.beginPath();
-    if (shape === 'heart') {
+    const pattern=fireworkPatternPaths(shape);
+    if (pattern) {
+        for (const path of pattern) {
+            c.moveTo(path[0][0]*48,-path[0][1]*48);
+            for(let i=1;i<path.length;i++)c.lineTo(path[i][0]*48,-path[i][1]*48);
+        }
+    } else if (shape === 'heart') {
         c.moveTo(0,46); c.bezierCurveTo(-89,-13,-51,-77,0,-36);
         c.bezierCurveTo(51,-77,89,-13,0,46);
     } else if (shape === 'star') {
@@ -121,6 +128,8 @@ function makeBatch(scene,name,geometry,material,capacity) {
 }
 
 const palette=['#fff5cf','#ffc36a','#ffa355','#70d9ff','#ff9fe1','#95efc4'].map(c=>new THREE.Color(c));
+const spectrum=['#ff7e9b','#f2b5ff','#a99bff','#70d9ff','#82edc2','#ffe08f'].map(c=>new THREE.Color(c));
+const silver=new THREE.Color('#edfbff'), gold=new THREE.Color('#ffc76b'), burstColour=new THREE.Color();
 function generateSeeds() {
     let state=73471;
     const rand=()=>{state=(Math.imul(1664525,state)+1013904223)>>>0;return state/4294967296;};
@@ -247,8 +256,9 @@ function aerial(p,box,elapsed,seed,count,right) {
         const flight=1.4, height=apex+(q.size-.5)*2;
         const driftX=q.dx*scale*.2, driftZ=q.dz*scale*.2;
         const cx=box.x+driftX, cy=base+height, cz=box.z+driftZ;
-        const color=shape==='heart'?palette[4]:shape==='star'?palette[1]:
+        const color=shape==='heart'?palette[4]:shape==='star'||shape==='year2027'?palette[1]:
             shape==='ring'?palette[3]:palette[(seed+shot)%3+3];
+        const style=(seed+shot)%3;
         if(t<flight) {
             const progress=t/flight;
             const rise=progress*(1.25-.25*progress);
@@ -257,19 +267,21 @@ function aerial(p,box,elapsed,seed,count,right) {
             for(let j=0;j<16;j++) {
                 const back=Math.max(0,progress-j*.012);
                 const power=(1-j/16)*.9;
+                const tone=j%4===0?silver:palette[1];
                 p.dot(box.x+driftX*back,base+height*back*(1.25-.25*back),
-                    box.z+driftZ*back,.055+power*.045,palette[1],power);
+                    box.z+driftZ*back,.055+power*.045,tone,power);
             }
             continue;
         }
         const age=t-flight;
         if(age>2.9)continue;
         const spread=scale*(1-Math.exp(-age*2.4));
-        const last=Math.max(0,age-.065), prior=scale*(1-Math.exp(-last*2.4));
+        const last=Math.max(0,age-(style===0?.13:.075)), prior=scale*(1-Math.exp(-last*2.4));
         const fade=Math.min(1,Math.max(0,(2.9-age)/1.15));
         const fall=-.55*age*age, oldFall=-.55*last*last;
         if(age<.13)p.dot(cx,cy,cz,.55,palette[0],1.6*(1-age/.13));
-        const layers=size==='grand'?3:size==='large'?2:1;
+        const pattern=sampleFireworkPattern(shape,count);
+        const layers=pattern?1:size==='grand'?3:size==='large'?2:1;
         const outline=layers>1?Math.ceil(count*.72):count;
         for(let i=0;i<count;i++) {
             const s=seeds[(i+seed+shot*37)%seeds.length];
@@ -278,7 +290,9 @@ function aerial(p,box,elapsed,seed,count,right) {
             const angle=(layer?i-outline:i)/members*Math.PI*2;
             const layerRadius=layer===2?.36:layer===1?.65:1;
             let dx,dy,dz;
-            if(shape==='sphere') {
+            if(pattern) {
+                dx=right.x*pattern[i].x;dz=right.z*pattern[i].x;dy=pattern[i].y;
+            } else if(shape==='sphere') {
                 dy=1-2*((layer?i-outline:i)+.5)/members;
                 const span=Math.sqrt(1-dy*dy), a=i*2.399963229728653;
                 dx=Math.cos(a)*span;dz=Math.sin(a)*span;
@@ -300,12 +314,32 @@ function aerial(p,box,elapsed,seed,count,right) {
                 dx=right.x*horizontal;dz=right.z*horizontal;
                 dy=vertical;
             }
-            const flicker=.78+.22*Math.sin(age*28+s.phase*Math.PI*2);
+            const flicker=style===1?.74+.26*Math.sin(age*43+s.phase*Math.PI*2):
+                .84+.16*Math.sin(age*25+s.phase*Math.PI*2);
             const power=fade*flicker;
-            const shade=layer?palette[(seed+shot+layer)%palette.length]:color;
-            const x=cx+dx*spread*layerRadius,y=cy+dy*spread*layerRadius+fall,z=cz+dz*spread*layerRadius;
-            p.dot(x,y,z,.13+s.size*.07,shade,power*1.12);
-            p.trail(cx+dx*prior*layerRadius,cy+dy*prior*layerRadius+oldFall,cz+dz*prior*layerRadius,x,y,z,shade,power*.75);
+            const band=((i/count+shot*.137+seed*.003)%1)*spectrum.length;
+            const colourIndex=Math.floor(band);
+            burstColour.copy(spectrum[colourIndex]).lerp(spectrum[(colourIndex+1)%spectrum.length],band-colourIndex);
+            if(style!==2)burstColour.lerp(layer?palette[(seed+shot+layer)%palette.length]:color,.68);
+            if(style===0)burstColour.lerp(gold,Math.min(.9,age*.42));
+            if(style===1 && i%4===0)burstColour.lerp(silver,.82);
+            const drizzleAge=Math.max(0,age-1.35), lastDrizzle=Math.max(0,last-1.35);
+            const drop=drizzleAge*drizzleAge*(.25+s.life*.65);
+            const previousDrop=lastDrizzle*lastDrizzle*(.25+s.life*.65);
+            const x=cx+dx*spread*layerRadius,y=cy+dy*spread*layerRadius+fall-drop,z=cz+dz*spread*layerRadius;
+            const diameter=(pattern ? .17 : .145)+s.size*.07;
+            p.dot(x,y,z,diameter,burstColour,power*1.2);
+            const next=pattern?.[i];
+            if(pattern && age>.35 && next.nextX!==undefined) {
+                p.trail(x,y,z,cx+right.x*next.nextX*spread,cy+next.nextY*spread+fall-drop,
+                    cz+right.z*next.nextX*spread,burstColour,power*.42);
+            } else {
+                p.trail(cx+dx*prior*layerRadius,cy+dy*prior*layerRadius+oldFall-previousDrop,
+                    cz+dz*prior*layerRadius,x,y,z,burstColour,power*.92);
+            }
+            if(style===0 && age>.8 && i%5===0) {
+                p.dot(x+s.dx*.025,y-.12-s.spread*.28,z+s.dz*.025,.045+s.size*.025,gold,power*.55);
+            }
         }
     }
 }
@@ -405,9 +439,10 @@ export function createFireworkRenderer(scene,camera) {
                     const count=i<5?(b.distance<24*24?120:70):i<12?36:10;
                     fountain(effect(),b,elapsed,b.seed,count);
                 } else {
-                    const detail=i<4?b.config.richness:i<12?Math.min(80,b.config.richness):40;
+                    let detail=i<4?b.config.richness:i<12?Math.min(80,b.config.richness):40;
+                    if(b.shape==='crest')detail=Math.min(480,Math.round(detail*2.2));
                     const remaining=Math.max(0,3000-(fx?.counts().particles||0));
-                    const count=Math.max(8,Math.min(detail,Math.floor(remaining/((nearby.length-i)*3))));
+                    const count=Math.max(8,Math.min(detail,Math.floor(remaining/((nearby.length-i)*4))));
                     aerial(effect(),b,elapsed,b.seed,count,right);
                     aerialBoxes++;
                 }

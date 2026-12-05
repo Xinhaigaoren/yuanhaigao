@@ -10,40 +10,72 @@ final class RoomFireworks {
     static final int MAX_PLACED = 32;
     static final int FOUNTAIN_MS = 6000;
     static final String NONE = "none", STICK = "sparkler", BOX = "firework_box";
+    static final String[] SHAPES = {"sphere", "heart", "star", "ring"};
+    static final String[] SHAPE_NAMES = {"球形礼花", "爱心礼花", "星形礼花", "圆环礼花"};
+    static final String[] SIZES = {"small", "medium", "large", "grand"};
+    static final String[] SIZE_NAMES = {"小型", "中型", "大型", "特大"};
+    static final int[] DURATION_MS = {10000, 18000, 30000, 45000};
+    static final String[] AERIAL_ITEMS = new String[16];
+    static {
+        for (int shape = 0; shape < SHAPES.length; shape++) {
+            for (int size = 0; size < SIZES.length; size++) {
+                AERIAL_ITEMS[shape * 4 + size] = "aerial_" + SHAPES[shape]
+                        + (size == 1 ? "" : "_" + SIZES[size]);
+            }
+        }
+    }
 
     static final class Bag {
         boolean sparkler;
         int boxes;
+        final int[] aerial = new int[AERIAL_ITEMS.length];
         String held=NONE;
         long version;
         long lastAction;
         double credit=6;
         final Receipt actions=new Receipt(), grants=new Receipt();
         String fields() {
-            return "\"inventoryVersion\":"+version+",\"inventory\":{\"sparkler\":"+sparkler+
-                    ",\"firework_box\":"+boxes+",\"held\":"+RoomState.quote(held)+"}";
+            StringBuilder out = new StringBuilder("\"inventoryVersion\":").append(version)
+                    .append(",\"inventory\":{\"sparkler\":").append(sparkler)
+                    .append(",\"firework_box\":").append(boxes);
+            for (int i = 0; i < aerial.length; i++) {
+                out.append(',').append(RoomState.quote(AERIAL_ITEMS[i])).append(':').append(aerial[i]);
+            }
+            return out.append(",\"held\":").append(RoomState.quote(held)).append('}').toString();
+        }
+        int count(String item) {
+            if (BOX.equals(item)) return boxes;
+            int index = aerialIndex(item);
+            return index < 0 ? 0 : aerial[index];
+        }
+        int totalBoxes() {
+            int total = boxes;
+            for (int amount : aerial) total += amount;
+            return total;
         }
         boolean grant(String item,int count) throws RoomState.Fault {
             if (STICK.equals(item)) {
                 if (count!=1) throw bad("烟花棒可一直使用，每人一根");
                 if (sparkler) return false;
                 sparkler=true;
-            } else if (BOX.equals(item)) {
-                if (count<1 || count>MAX_BOXES || boxes+count>MAX_BOXES)
-                    throw bad("每人最多携带 64 个烟花箱");
-                boxes+=count;
-            } else throw bad("未知物品，可选烟花棒或烟花箱");
+            } else if (isBox(item)) {
+                if (count<1 || count>MAX_BOXES || totalBoxes()+count>MAX_BOXES)
+                    throw bad("每人最多携带 64 个烟花箱和礼花箱");
+                if (BOX.equals(item)) boxes+=count;
+                else aerial[aerialIndex(item)]+=count;
+            } else throw bad("未知物品，可选烟花棒、烟花箱或球形、爱心、星形、圆环礼花");
             version++; return true;
         }
         void equip(String item) throws RoomState.Fault {
-            if (STICK.equals(item) && !sparkler || BOX.equals(item) && boxes==0) throw bad("尚未获得这件物品");
-            if (!NONE.equals(item) && !STICK.equals(item) && !BOX.equals(item)) throw bad("无法装备这件物品");
+            if (STICK.equals(item) && !sparkler || isBox(item) && count(item)==0) throw bad("尚未获得这件物品");
+            if (!NONE.equals(item) && !STICK.equals(item) && !isBox(item)) throw bad("无法装备这件物品");
             if (held.equals(item)) return;
             held=item; version++;
         }
         void consumeBox() {
-            boxes--;
-            if (boxes==0) held=NONE;
+            if (BOX.equals(held)) boxes--;
+            else aerial[aerialIndex(held)]--;
+            if (count(held)==0) held=NONE;
             version++;
         }
     }
@@ -70,21 +102,58 @@ final class RoomFireworks {
     }
 
     private static final class Prop {
-        final String id,owner;
+        final String id,owner,shape,size;
         final double x,y,z;
+        final int duration;
         long litAt, expires;
-        Prop(String id,String owner,double x,double y,double z) {
+        Prop(String id,String owner,double x,double y,double z,String item) {
             this.id=id; this.owner=owner; this.x=x; this.y=y; this.z=z;
+            int index = aerialIndex(item);
+            shape = index < 0 ? "fountain" : SHAPES[index / 4];
+            size = index < 0 ? "medium" : SIZES[index % 4];
+            duration = index < 0 ? FOUNTAIN_MS : DURATION_MS[index % 4];
         }
     }
     private final Map<String,Prop> placed=new LinkedHashMap<>();
     private long nextId=1;
     static RoomState.Fault bad(String why) { return new RoomState.Fault(400,"invalid",why); }
+    static int aerialIndex(String item) {
+        for (int i = 0; i < AERIAL_ITEMS.length; i++) {
+            if (AERIAL_ITEMS[i].equals(item)) return i;
+        }
+        return -1;
+    }
+    static boolean isBox(String item) {
+        return BOX.equals(item) || aerialIndex(item) >= 0;
+    }
     static String item(String word) {
         if ("烟花棒".equals(word)) return STICK;
         if ("烟花箱".equals(word)) return BOX;
         if ("空手".equals(word)) return NONE;
+        if ("礼花".equals(word) || "升空烟花".equals(word)) return "aerial_sphere";
+        for (int i = 0; i < SHAPE_NAMES.length; i++) {
+            if (SHAPE_NAMES[i].equals(word)) return AERIAL_ITEMS[i * 4 + 1];
+        }
         return word;
+    }
+    static String withSize(String item,String size) throws RoomState.Fault {
+        int index = aerialIndex(item);
+        if (index < 0) throw bad("尺寸只适用于升空礼花");
+        int selected;
+        switch (size) {
+            case "small": case "小": case "小型": selected = 0; break;
+            case "medium": case "中": case "中型": selected = 1; break;
+            case "large": case "大": case "大型": selected = 2; break;
+            case "grand": case "特大": case "特大型": selected = 3; break;
+            default: throw bad("礼花尺寸可选小型、中型、大型或特大");
+        }
+        return AERIAL_ITEMS[(index / 4) * 4 + selected];
+    }
+    static String name(String item) {
+        if (STICK.equals(item)) return "烟花棒";
+        if (BOX.equals(item)) return "烟花箱";
+        int index = aerialIndex(item);
+        return index < 0 ? item : SHAPE_NAMES[index / 4] + "（" + SIZE_NAMES[index % 4] + "）";
     }
     static int quantity(String raw) throws RoomState.Fault {
         try {
@@ -105,7 +174,7 @@ final class RoomFireworks {
         return dx*dx+dz*dz;
     }
     void place(Bag bag,String owner,double px,double py,double pz,Map<String,String> q) throws RoomState.Fault {
-        if (!BOX.equals(bag.held) || bag.boxes==0) throw bad("先拿起已获得的烟花箱");
+        if (!isBox(bag.held) || bag.count(bag.held)==0) throw bad("先拿起已获得的烟花箱或礼花箱");
         if (placed.size()>=MAX_PLACED) throw bad("场上的烟花箱已满，请先燃放现有的箱子");
         double x=metres(q.get("x")),y=metres(q.get("y")),z=metres(q.get("z"));
         if (distance2(px,pz,x,z)>2.75*2.75 || Math.abs(py-y)>.65 || !FireworkGround.canPlace(x,y,z) ||
@@ -116,7 +185,7 @@ final class RoomFireworks {
                 throw bad("这里已经放了一个烟花箱");
         }
         String id="fw"+nextId++;
-        placed.put(id,new Prop(id,owner,x,y,z));
+        placed.put(id,new Prop(id,owner,x,y,z,bag.held));
         bag.consumeBox();
     }
     boolean ignite(Bag bag,double px,double py,double pz,String id,long now) throws RoomState.Fault {
@@ -128,7 +197,7 @@ final class RoomFireworks {
             throw bad("再靠近烟花箱一点");
         if (prop.litAt!=0) return false;
         prop.litAt=System.currentTimeMillis();
-        prop.expires=now+FOUNTAIN_MS;
+        prop.expires=now+prop.duration;
         return true;
     }
     boolean clear(String leaving,long now) {
@@ -148,6 +217,8 @@ final class RoomFireworks {
             if (!first) out.append(',');
             out.append("{\"id\":").append(RoomState.quote(p.id)).append(",\"x\":").append(p.x)
                 .append(",\"y\":").append(p.y).append(",\"z\":").append(p.z)
+                .append(",\"shape\":").append(RoomState.quote(p.shape))
+                .append(",\"size\":").append(RoomState.quote(p.size))
                 .append(",\"litAt\":").append(p.litAt).append('}');
             first=false;
         }

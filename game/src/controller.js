@@ -623,7 +623,7 @@ export class PlayerController {
     if (!this.enabled) return;
     const scale = this.lookSensitivity;
     this.cameraYaw += (dx || 0) * .0035 * scale;
-    this.pitch = clamp(this.pitch + (dy || 0) * .0030 * scale, -.14, 1.10);
+    this.pitch = clamp(this.pitch + (dy || 0) * .0030 * scale, -1.05, 1.10);
   }
 
   setDistance(distance) {
@@ -880,20 +880,22 @@ export class PlayerController {
     const indoor = this.insideBuilding;
     const turn = immediate ? 1 : 1 - Math.exp(-23 * dt);
     this.orbitYaw += shortestAngle(this.orbitYaw, this.cameraYaw) * turn;
-    const pitch = indoor ? Math.min(this.pitch, .57) : this.pitch;
+    const pitch = indoor ? clamp(this.pitch, -.14, .57) : this.pitch;
     this.orbitPitch += (pitch - this.orbitPitch) * turn;
     const { x, y, z } = this.position;
-    const pivot = this.cameraTarget;
-    pivot.set(
-      immediate ? x : approach(pivot.x, x, 17, dt),
-      immediate ? y + CAMERA_HEIGHT : approach(pivot.y, y + CAMERA_HEIGHT, 13, dt),
-      immediate ? z : approach(pivot.z, z, 17, dt),
-    );
     const horizontal = Math.cos(this.orbitPitch);
     const ux = -Math.sin(this.orbitYaw) * horizontal;
     const uy = Math.sin(this.orbitPitch);
     const uz = Math.cos(this.orbitYaw) * horizontal;
     const distance = indoor ? Math.min(this.distance, INDOOR_CAMERA_DISTANCE) : this.distance;
+    // Looking up raises the target so the orbit can keep its third-person distance above the ground.
+    const lookHeight = indoor ? CAMERA_HEIGHT : Math.max(CAMERA_HEIGHT, .35 - uy * distance);
+    const pivot = this.cameraTarget;
+    pivot.set(
+      immediate ? x : approach(pivot.x, x, 17, dt),
+      immediate ? y + lookHeight : approach(pivot.y, y + lookHeight, 13, dt),
+      immediate ? z : approach(pivot.z, z, 17, dt),
+    );
     const near = indoor ? INDOOR_CAMERA_NEAR : CAMERA_NEAR;
     const padding = indoor ? INDOOR_CAMERA_PADDING : CAMERA_PADDING;
     const dx = ux * distance, dy = uy * distance, dz = uz * distance;

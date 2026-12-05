@@ -1,20 +1,32 @@
+import {fireworkItems, fireworkDuration, fireworkItem, isFireworkBox, aerialShapes} from './firework-items.js';
+
 const key = 'yhg.handItems.v1';
-const names = {none:'空手', sparkler:'烟花棒', firework_box:'烟花箱'};
-const slots = ['none','sparkler','firework_box'];
-const burstMs = 6000;
+const names = {none:'空手', sparkler:'烟花棒',
+    ...Object.fromEntries(Object.entries(fireworkItems).map(([id,spec]) => [id,spec.name]))};
+const boxItems = Object.keys(fireworkItems);
+const slots = ['none','sparkler','firework_box','aerial'];
 const maxBoxes = 32;
 const icons = {
     none:'<path d="M6 13.2v-6a1.35 1.35 0 0 1 2.7 0v4-6a1.35 1.35 0 0 1 2.7 0v5.5-6.8a1.35 1.35 0 0 1 2.7 0v7-5.4a1.35 1.35 0 0 1 2.7 0v8.7l1.3-2.1c1.1-1.8 3-.6 2.2.9l-2.5 5.2c-1.1 2.2-3.1 3.7-5.6 3.7-2.4 0-4.1-1-5.4-3.2l-3.1-4.6c-1-1.5.6-2.9 1.8-1.8L7 14"/>',
     sparkler:'<path d="m3.5 21 10-12m1.5-3-.3-3m3.8 3.4 2-1.8m-3.1 5 3.4.4m-6.2 2.7 1 2.5m-6-8.6-2-.8"/><circle cx="15" cy="8.6" r="1.5"/>',
     firework_box:'<path d="m3.5 8 8.5-4 8.5 4-8.5 4zm0 0v10L12 22l8.5-4V8M12 12v10M8 6l8.5 4v3"/><path d="m5.8 11.4 3.2 1.5"/>',
+    sphere:'<circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2M12 8v8m-4-4h8"/>',
+    heart:'<path d="M12 20S3 14.2 3 8.9C3 3.8 9.5 3.2 12 7.5c2.5-4.3 9-3.7 9 1.4C21 14.2 12 20 12 20Z"/>',
+    star:'<path d="m12 2.6 2.9 6 6.6 1-4.8 4.6 1.1 6.6-5.8-3.1-5.8 3.1 1.1-6.6L2.5 9.6l6.6-1Z"/>',
+    ring:'<ellipse cx="12" cy="12" rx="9" ry="5.5" transform="rotate(-25 12 12)"/><path d="m4 4 1 2m14 12 1 2M17 3l-1 2"/>',
 };
 
 function inventory(value) {
     const sparkler = value?.sparkler === true;
-    const count = Number.isInteger(value?.firework_box) ? Math.max(0,Math.min(64,value.firework_box)) : 0;
-    const held = value?.held === 'sparkler' && sparkler ? 'sparkler' :
-        value?.held === 'firework_box' && count ? 'firework_box' : 'none';
-    return {sparkler, firework_box:count, held};
+    const result = {sparkler};
+    let room = 64;
+    for (const item of boxItems) {
+        const count = Number.isInteger(value?.[item]) ? Math.max(0,Math.min(room,value[item])) : 0;
+        result[item] = count; room -= count;
+    }
+    result.held = value?.held === 'sparkler' && sparkler ? 'sparkler' :
+        isFireworkBox(value?.held) && result[value.held] ? value.held : 'none';
+    return result;
 }
 
 function readSolo() {
@@ -22,7 +34,8 @@ function readSolo() {
     try { raw = JSON.parse(localStorage.getItem(key)); } catch { /* Works without storage. */ }
     const boxes = Array.isArray(raw?.boxes) ? raw.boxes.filter(box => typeof box?.id === 'string' &&
         [box.x,box.y,box.z,box.litAt].every(Number.isFinite) && box.litAt >= 0 &&
-        (!box.litAt || box.litAt + burstMs > Date.now())).slice(0,maxBoxes) : [];
+        (!box.shape || box.shape === 'fountain' || aerialShapes.includes(box.shape)) &&
+        (!box.litAt || box.litAt + fireworkDuration(box) > Date.now())).slice(0,maxBoxes) : [];
     return {inventory:inventory(raw?.inventory), boxes};
 }
 
@@ -41,20 +54,32 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
     hint.id = 'hand-item-hint'; hint.hidden = true; hint.setAttribute('role','status');
     hud.append(bar,hint);
     const buttons = new Map();
+    let selectedAerial = 'aerial_sphere', optionKey = '';
     for (const [i,item] of slots.entries()) {
         const button = document.createElement('button');
         button.type = 'button'; button.dataset.handItem = item;
         button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
-            icons[item] + '</svg><span></span>';
-        button.title = names[item] + '（' + (i+1) + '）';
+            (icons[item] || icons.sphere) + '</svg><span></span>';
+        button.title = (names[item] || '升空礼花') + '（' + (i+1) + '）';
         button.addEventListener('click', () => {
             if (!controller.enabled) return;
-            equip(item);
+            equip(item === 'aerial' ? selectedAerial : item);
             controller.domElement?.focus?.({preventScroll:true});
         });
         bindTouchButton?.(button);
         bar.append(button); buttons.set(item,button);
     }
+    const aerialChoice = document.createElement('select');
+    aerialChoice.id = 'hand-aerial-choice'; aerialChoice.hidden = true;
+    aerialChoice.setAttribute('aria-label','选择礼花形状与规格');
+    aerialChoice.addEventListener('change', () => {
+        if (!controller.enabled) return;
+        const item = aerialChoice.value;
+        if (!isFireworkBox(item) || fireworkItems[item].shape === 'fountain' || !bag()[item]) return;
+        selectedAerial = item; equip(item); present();
+        controller.domElement?.focus?.({preventScroll:true});
+    });
+    bar.append(aerialChoice);
     let busy = null, busyTimer, hintTimer, nextExpiry = Infinity, sequence = 0;
     let lastHeld, lastBoxes, lastOffset, wasRoom = false;
     const tips = new Set();
@@ -80,17 +105,36 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
             lastBoxes = list; lastOffset = offset;
             engine.setFireworkBoxes(list, offset);
             nextExpiry = Infinity;
-            if (!inRoom()) for (const b of list) if (b.litAt) nextExpiry = Math.min(nextExpiry,b.litAt + burstMs);
+            if (!inRoom()) for (const b of list) if (b.litAt) nextExpiry = Math.min(nextExpiry,b.litAt + fireworkDuration(b));
         }
-        bar.hidden = !own.sparkler && !own.firework_box;
-        for (const [item, button] of buttons) {
-            button.hidden = item !== 'none' && !own[item];
+        const aerials = boxItems.filter(item => fireworkItems[item].shape !== 'fountain' && own[item]);
+        if (aerials.includes(own.held)) selectedAerial = own.held;
+        else if (!aerials.includes(selectedAerial) && aerials.length) selectedAerial = aerials[0];
+        bar.hidden = !own.sparkler && !boxItems.some(item => own[item]);
+        for (const [slot, button] of buttons) {
+            const item = slot === 'aerial' ? selectedAerial : slot;
+            button.hidden = slot === 'aerial' ? !aerials.length : item !== 'none' && !own[item];
             button.disabled = Boolean(busy);
             button.setAttribute('aria-pressed', String(item === own.held));
-            button.setAttribute('aria-label', item === 'firework_box' ? '烟花箱，余 ' + own.firework_box + ' 个' : names[item]);
+            button.setAttribute('aria-label', isFireworkBox(item) ? names[item] + '，余 ' + own[item] + ' 个' : names[item]);
+            button.title = names[item] + '（' + (slots.indexOf(slot)+1) + '）';
+            if (slot === 'aerial') button.firstElementChild.innerHTML = icons[fireworkItems[item].shape];
             const count = button.lastElementChild;
-            count.hidden = item !== 'firework_box'; count.textContent = count.hidden ? '' : String(own.firework_box);
+            count.hidden = !isFireworkBox(item); count.textContent = count.hidden ? '' : String(own[item]);
         }
+        const options = aerials.map(item => item + ':' + own[item]).join(',');
+        if (options !== optionKey) {
+            optionKey = options;
+            const elements = aerials.map(item => {
+                const option = document.createElement('option');
+                option.value = item; option.textContent = names[item] + ' ×' + own[item];
+                return option;
+            });
+            aerialChoice.replaceChildren(...elements);
+        }
+        aerialChoice.value = selectedAerial;
+        aerialChoice.hidden = aerials.length < 2;
+        aerialChoice.disabled = Boolean(busy);
         if (notify) wake?.();
     }
     function endPending() {
@@ -136,12 +180,13 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
         if (!controller.enabled || event.defaultPrevented || event.repeat || event.isComposing ||
             event.altKey || event.ctrlKey || event.metaKey || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName) ||
             event.target?.isContentEditable) return;
-        const idx = ['Digit1','Digit2','Digit3'].indexOf(event.code);
-        if (idx >= 0 && equip(slots[idx])) event.preventDefault();
+        const idx = ['Digit1','Digit2','Digit3','Digit4'].indexOf(event.code);
+        const item = slots[idx] === 'aerial' ? selectedAerial : slots[idx];
+        if (idx >= 0 && equip(item)) event.preventDefault();
     });
     function update() {
         if (nextExpiry > Date.now()) return;
-        solo.boxes = solo.boxes.filter(b => !b.litAt || b.litAt + burstMs > Date.now());
+        solo.boxes = solo.boxes.filter(b => !b.litAt || b.litAt + fireworkDuration(b) > Date.now());
         persist(); present();
     }
     function spot() {
@@ -166,21 +211,28 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
         const own = bag();
         if (own.held === 'sparkler') {
             const b = nearby();
-            if (b) return {id:'ignite-'+b.id,kind:'ignite',name:'烟花棒',action:'点燃烟花箱',busy:Boolean(busy)};
+            if (b) {
+                const item = boxItems.find(item => fireworkItems[item].shape === (b.shape || 'fountain') &&
+                    (fireworkItems[item].size || 'medium') === (b.size || 'medium'));
+                return {id:'ignite-'+b.id,kind:'ignite',name:'烟花棒',
+                    action:'点燃' + (names[item] || '烟花箱'),busy:Boolean(busy)};
+            }
         }
-        if (own.held === 'firework_box' && spot())
-            return {id:'place-box',kind:'place',name:'剩余 '+own.firework_box+' 个',action:'放置烟花箱',busy:Boolean(busy)};
+        if (isFireworkBox(own.held) && spot())
+            return {id:'place-box',kind:'place',name:'剩余 '+own[own.held]+' 个',action:'放置'+names[own.held],busy:Boolean(busy)};
         return null;
     }
     function interact(id) {
         if (busy) return false;
         const own = bag();
-        if (id === 'place-box' && own.held === 'firework_box' && own.firework_box > 0) {
+        if (id === 'place-box' && isFireworkBox(own.held) && own[own.held] > 0) {
             const ground = spot();
             if (!ground) return false;
             if (inRoom()) return submit({kind:'place',...ground});
-            solo.boxes = [...solo.boxes, {id:'local-'+Date.now().toString(36)+'-'+(++sequence),...ground,litAt:0}];
-            if (--own.firework_box === 0) own.held = 'none';
+            const spec = fireworkItems[own.held];
+            solo.boxes = [...solo.boxes, {id:'local-'+Date.now().toString(36)+'-'+(++sequence),
+                ...ground,litAt:0,shape:spec.shape,...(spec.size ? {size:spec.size} : {})}];
+            if (--own[own.held] === 0) own.held = 'none';
         } else if (own.held === 'sparkler') {
             const b = nearby();
             if (!b || id !== 'ignite-'+b.id) return false;
@@ -191,19 +243,21 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
     }
     function command(raw) {
         if (inRoom()) return {ok:false,notice:'联机物品由房主发放。'};
-        const [verb,target,alias,amount,...extra] = String(raw).trim().split(/\s+/);
-        const item = {sparkler:'sparkler','烟花棒':'sparkler',firework_box:'firework_box','烟花箱':'firework_box'}[alias?.toLowerCase()];
+        const [verb,target,alias,amount,size,...extra] = String(raw).trim().split(/\s+/);
+        const item = fireworkItem(alias,size);
         const quantity = amount === undefined ? 1 : /^\d{1,2}$/.test(amount) ? Number(amount) : 0;
-        if (verb?.toLowerCase() !== '/give' || !['@s','@p','1','#1'].includes(target) || !slots.slice(1).includes(item) ||
+        if (verb?.toLowerCase() !== '/give' || !['@s','@p','1','#1'].includes(target) || (!isFireworkBox(item) && item !== 'sparkler') ||
             quantity<1 || quantity>64 || extra.length || (item==='sparkler' && quantity!==1))
-            return {ok:false,notice:'用法：/give @s 烟花棒 或 /give @s 烟花箱 3（1–64 个）。'};
+            return {ok:false,notice:'用法：/give @s 烟花棒、/give @s 烟花箱 3，或 /give @s 爱心礼花 2 特大。礼花规格可选小、中、大、特大。'};
         const own = solo.inventory;
         if (item === 'sparkler' && own.sparkler) return {ok:true,notice:'你已经有一支永久闪烁的烟花棒。'};
-        if (item === 'firework_box' && own.firework_box+quantity>64) return {ok:false,notice:'每人最多携带 64 个烟花箱。'};
+        if (isFireworkBox(item) && boxItems.reduce((sum,box) => sum+own[box],0)+quantity>64)
+            return {ok:false,notice:'烟花箱与各类礼花合计最多携带 64 个。'};
         if (item === 'sparkler') own.sparkler = true;
-        else own.firework_box += quantity;
+        else own[item] += quantity;
         persist(); present();
-        return {ok:true,notice: item === 'sparkler' ? '已获得烟花棒，回到校园后可在物品栏选中。' : '已获得 '+quantity+' 个烟花箱，回到校园后可在物品栏选中。'};
+        return {ok:true,notice: item === 'sparkler' ? '已获得烟花棒，回到校园后可在物品栏选中。' :
+            '已获得 '+quantity+' 个'+names[item]+'，回到校园后可在物品栏选中。'};
     }
     function setRoomInventory(value) {
         const before = bag().held, requested = busy?.change.kind === 'equip';

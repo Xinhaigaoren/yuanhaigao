@@ -1,4 +1,5 @@
 import {createLanInterface} from './lan-ui.js';
+import {fireworkItems, fireworkItem, isFireworkBox} from './firework-items.js';
 
 const homePort = '18761';
 const initialStatus = '连接同一 Wi-Fi，输入房主提供的地址。';
@@ -99,8 +100,9 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     let hosting = false, clockKey = '', clockOffset = 0, worldRevision = null, playersVersion = null, latest = 0, generation = 0;
     let timer = 0, syncing = false, foreground = !document.hidden, failures = 0, started = false, lastContact = 0;
     let peers = [], rosterKey = '', queuedWorld = Promise.resolve(), lastPoll = -Infinity;
-    let inventoryVersion = -1, inventory = null, itemsSupported = false, nextItemRequest = 0;
+    let inventoryVersion = -1, inventory = null, itemsSupported = false, itemsVersion = 0, nextItemRequest = 0;
     const upgradeNotice = '这个房间需要更新到 2.2 才能领用烟花道具。';
+    const aerialUpgradeNotice = '升空礼花需要房主更新到 2.3，当前房间仍可使用烟花棒和烟花箱。';
     const hostTag = 'yhg.lanHost.' + location.origin;
     let hostKey = '', desktopInvite = '';
     const ui = createLanInterface({open:onPanel, join, say, leave:disconnect});
@@ -109,7 +111,8 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     function render() {
         const loopback = roomUrl && /^(?:127\.|localhost$|\[::1\]$)/i.test(new URL(roomUrl).hostname);
         const invite = loopback ? desktopInvite : roomUrl;
-        ui.render({phase, admin, id, status, native:isApp, hostBridge:!!window.YhgLan, url:invite, hosting, itemsSupported});
+        ui.render({phase, admin, id, status, native:isApp, hostBridge:!!window.YhgLan, url:invite, hosting, itemsSupported,
+            aerialSupported:itemsVersion >= 2});
     }
     function setPhase(value, message) { phase = value; status = message; render(); }
     function clock(value, now) {
@@ -124,7 +127,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         clearTimeout(timer); timer = 0; syncing = false;
         token = ''; id = null; admin = false; room = ''; roomUrl = ''; hosting = false; failures = 0;
         clockKey = ''; worldRevision = playersVersion = null; latest = 0; peers = []; rosterKey = '';
-        inventoryVersion = -1; inventory = null; itemsSupported = false; queuedWorld = Promise.resolve();
+        inventoryVersion = -1; inventory = null; itemsSupported = false; itemsVersion = 0; queuedWorld = Promise.resolve();
         onInventory?.(null);
         onPeers?.([]); onClock?.(null); onWorld?.(null); onRole?.({connected:false, admin:false});
         onWake?.();
@@ -134,19 +137,26 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         if (connected() && !syncing && foreground) timer = setTimeout(sync, Math.max(ms, lastPoll + 75 - performance.now()));
     }
     function acceptInventory(reply, showGift = false) {
+        if (Number.isSafeInteger(reply.itemsVersion) && reply.itemsVersion > itemsVersion) {
+            itemsVersion = reply.itemsVersion; render();
+        }
         const inv = reply.inventory, v = reply.inventoryVersion;
         if (!inv || !Number.isSafeInteger(v) || v < 0 || v <= inventoryVersion) return;
         inventoryVersion = v;
         const previous = inventory;
         inventory = {sparkler:inv.sparkler === true,
-            firework_box:Number.isInteger(inv.firework_box) ? Math.max(0, Math.min(64, inv.firework_box)) : 0,
-            held:inv.held === 'sparkler' || inv.held === 'firework_box' ? inv.held : 'none'};
+            held:inv.held === 'sparkler' || isFireworkBox(inv.held) ? inv.held : 'none'};
+        for (const item of Object.keys(fireworkItems)) {
+            inventory[item] = Number.isInteger(inv[item]) ? Math.max(0, Math.min(64, inv[item])) : 0;
+        }
         onInventory?.({...inventory});
         if (showGift && previous) {
             const gifts = [];
             if (inventory.sparkler && !previous.sparkler) gifts.push('烟花棒');
-            const more = inventory.firework_box - previous.firework_box;
-            if (more > 0) gifts.push('烟花箱 ×' + more);
+            for (const [item,spec] of Object.entries(fireworkItems)) {
+                const more = inventory[item] - (previous[item] || 0);
+                if (more > 0) gifts.push(spec.name + ' ×' + more);
+            }
             if (gifts.length) ui.notify('你收到了' + gifts.join('、'));
         }
         onWake?.();
@@ -154,6 +164,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     function enterInventory(reply) {
         nextItemRequest = 0; inventoryVersion = -1; inventory = null; queuedWorld = Promise.resolve();
         itemsSupported = !!reply.inventory && Number.isSafeInteger(reply.inventoryVersion);
+        itemsVersion = Number.isSafeInteger(reply.itemsVersion) ? reply.itemsVersion : itemsSupported ? 1 : 0;
         if (itemsSupported) acceptInventory(reply);
         else onInventory?.({sparkler:false, firework_box:0, held:'none'});
     }
@@ -162,7 +173,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         if (names !== rosterKey) { ui.people(players, id); rosterKey = names; }
         const next = players.filter(p => String(p.id) !== id).map(p => ({id:String(p.id), nickname:p.nickname,
             color:p.color, x:p.x, y:p.y, z:p.z, yaw:p.yaw, state:p.movement, admin:!!p.admin,
-            held:p.held === 'sparkler' || p.held === 'firework_box' ? p.held : 'none'}));
+            held:p.held === 'sparkler' || isFireworkBox(p.held) ? p.held : 'none'}));
         const changed = next.length !== peers.length || next.some((p,i) => {
             const old = peers[i];
             return p.id !== old.id || p.nickname !== old.nickname || p.color !== old.color || p.x !== old.x ||
@@ -315,6 +326,10 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     }
     function sendItemAction(change) {
         if (!change) return Promise.resolve(false);
+        if (change.kind === 'equip' && isFireworkBox(change.item) &&
+            fireworkItems[change.item].shape !== 'fountain' && itemsVersion < 2) {
+            ui.notify(aerialUpgradeNotice); return Promise.resolve(false);
+        }
         if (change.kind === 'equip') return queueItem('world',{kind:'equip',item:change.item});
         if (change.kind === 'place') return queueItem('world',{kind:'place',x:change.x,y:change.y,z:change.z});
         if (change.kind === 'ignite') return queueItem('world',{kind:'ignite',id:change.id});
@@ -323,7 +338,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     async function say(text) {
         if (phase === 'offline') {
             if (text.toLowerCase() === '/help') {
-                ui.notify('输入 /give @s sparkler 领取烟花棒，或 /give @s firework_box 3 领取三个烟花箱。');
+                ui.notify('输入 /give @s 烟花棒，或 /give @s 爱心礼花 2 特大。礼花有球形、爱心、星形、圆环，规格可选小、中、大、特大。/give @s 烟花箱 3 可领取喷射烟花箱。');
                 return true;
             }
             if (!text.startsWith('/')) { ui.notify('请输入以 / 开头的单机指令。'); return false; }
@@ -332,6 +347,13 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             return typeof result === 'string' || result?.ok === true;
         }
         if (!connected()) return false;
+        if (/^\/give(?:\s|$)/i.test(text) && itemsVersion < 2) {
+            const [, ,alias, ,size] = text.trim().split(/\s+/);
+            const item = fireworkItem(alias,size);
+            if (item && isFireworkBox(item) && fireworkItems[item].shape !== 'fountain') {
+                ui.notify(aerialUpgradeNotice); return false;
+            }
+        }
         if (/^\/give(?:\s|$)/i.test(text) && (admin || itemsSupported)) return queueItem('say',{text});
         const at = generation;
         try {

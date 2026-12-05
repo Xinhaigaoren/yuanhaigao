@@ -53,6 +53,15 @@ export function createLanInterface(actions) {
       <form id="lan-compose"><label id="lan-input-label" class="lan-sr" for="lan-text">聊天内容</label><div class="lan-line"><input id="lan-text" type="text" enterkeyhint="send" autocomplete="off" maxlength="640" placeholder="和同学说句话"><button id="lan-send" type="button" class="lan-primary">发送</button></div></form>
       <div id="lan-commands" hidden><div id="lan-give-choices" aria-label="填写领物指令">
         <button id="lan-give-sparkler" type="button">填写烟花棒指令</button><button id="lan-give-box" type="button">填写烟花箱指令</button>
+      </div><div id="lan-give-aerial">
+        <label>礼花形状<select id="lan-give-shape" aria-label="礼花形状">
+          <option value="球形礼花">球形</option><option value="爱心礼花">爱心</option>
+          <option value="星形礼花">星形</option><option value="圆环礼花">圆环</option>
+        </select></label>
+        <label>规格<select id="lan-give-size" aria-label="礼花规格">
+          <option value="小">小</option><option value="中" selected>中</option>
+          <option value="大">大</option><option value="特大">特大</option>
+        </select></label><button id="lan-give-aerial-fill" type="button">填写礼花指令</button>
       </div><p id="lan-command-help"></p></div>
     </div>`;
     game.append(room, chat);
@@ -70,13 +79,14 @@ export function createLanInterface(actions) {
     byId('lan-host').onclick = () => actions.join(true);
     byId('lan-entry').onsubmit = event => { event.preventDefault(); actions.join(false, address.value); };
     byId('lan-leave').onclick = () => actions.leave();
-    function fillGive(item) {
-        input.value = '/give @s ' + item + (item === 'firework_box' ? ' 1' : '');
+    function fillGive(item,size) {
+        input.value = '/give @s ' + item + (item === 'sparkler' ? '' : ' 1') + (size ? ' ' + size : '');
         input.focus({preventScroll:true});
         input.setSelectionRange(input.value.length, input.value.length);
     }
     byId('lan-give-sparkler').onclick = () => fillGive('sparkler');
     byId('lan-give-box').onclick = () => fillGive('firework_box');
+    byId('lan-give-aerial-fill').onclick = () => fillGive(byId('lan-give-shape').value,byId('lan-give-size').value);
     function notify(text) {
         if (!text) return;
         if (panel === 'room') { byId('lan-room-status').textContent = text; return; }
@@ -165,7 +175,7 @@ export function createLanInterface(actions) {
     return {append, notify, setOpen,
         setAddress(value) { address.value = value; },
         primeCommand() { if (!input.value) input.value = '/'; },
-        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported}) {
+        render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported}) {
             const joined = phase === 'joined' || phase === 'retry';
             const busy = phase === 'joining' || phase === 'leaving';
             const solo = phase === 'offline';
@@ -187,8 +197,11 @@ export function createLanInterface(actions) {
             byId('lan-input-label').textContent = solo ? '单机指令' : '聊天内容';
             byId('lan-commands').hidden = !(solo || (joined && admin));
             byId('lan-give-choices').hidden = !solo && !itemsSupported;
+            byId('lan-give-aerial').hidden = !solo && !aerialSupported;
             byId('lan-command-help').textContent = solo ? '填好后点发送。/help 查看用法。' :
-                itemsSupported ? '把 @s 换成玩家编号可以赠送道具。/help 查看房主指令。' : '/help 查看房主指令。领用烟花需要房主更新到 2.2。';
+                aerialSupported ? '把 @s 换成玩家编号可以赠送道具。/help 查看房主指令。' :
+                itemsSupported ? '当前房间支持烟花棒和喷射箱。升空礼花需要房主更新到 2.3。' :
+                '/help 查看房主指令。领用烟花需要房主更新到 2.2。';
             chatButton.hidden = !joined;
             if (String(id ?? '') !== (logOwner ?? '')) {
                 logOwner = id == null ? null : String(id);

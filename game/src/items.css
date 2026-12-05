@@ -1,6 +1,9 @@
 #hand-items {
     position:absolute;
-    right:calc(env(safe-area-inset-right, 0px) + clamp(68px,14vw,144px) + 32px);
+    left:50%;
+    transform:translateX(-50%);
+    width:max-content;
+    max-width:calc(100vw - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px) - 24px);
     bottom:calc(env(safe-area-inset-bottom, 0px) + 9px);
     display:flex;
     gap:3px;
@@ -14,8 +17,9 @@
     position:relative;
     display:grid;
     place-items:center;
-    width:41px;
-    height:41px;
+    flex:0 0 44px;
+    width:44px;
+    height:44px;
     padding:5px;
     border:1px solid transparent;
     border-radius:8px;
@@ -26,6 +30,20 @@
 #hand-items button[aria-pressed="true"] {color:#273b32;background:#dce9c6;border-color:#eef7d9;}
 #hand-items button:focus-visible {outline:2px solid #f4da94;outline-offset:1px;}
 #hand-items button:disabled {opacity:.66;}
+#hand-aerial-choice {
+    width:144px;
+    min-width:88px;
+    min-height:44px;
+    padding:5px 4px;
+    border:1px solid var(--line);
+    border-radius:8px;
+    color:#f6f8e9;
+    background:#30483a;
+    font:16px system-ui,sans-serif;
+    touch-action:manipulation;
+}
+#hand-aerial-choice:disabled {opacity:.66;}
+#hand-aerial-choice:focus-visible {outline:2px solid #f4da94;outline-offset:1px;}
 #hand-items svg {width:23px;height:23px;pointer-events:none;}
 #hand-items span {
     position:absolute;bottom:0;right:1px;min-width:13px;
@@ -42,8 +60,5 @@
 #hand-items[hidden], #hand-items button[hidden], #hand-items span[hidden], #hand-item-hint[hidden],
 .hud.cooling #hand-items,.hud.cooling #hand-item-hint {display:none;}
 @media (min-width:650px) and (pointer:fine) {
-    html:not([data-touch="true"]) #hand-items {right:22px;bottom:20px;}
-}
-@media (max-width:560px) and (orientation:portrait) {
-    #hand-items {right:calc(env(safe-area-inset-right, 0px) + 12px);}
+    html:not([data-touch="true"]) #hand-items {left:auto;right:22px;bottom:20px;transform:none;}
 }

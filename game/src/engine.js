@@ -6,6 +6,7 @@ import { createDayClock, createCampusNight } from './daylight-cycle.js';
 import { createNameplate } from './profile.js';
 import { createRemotePlayers } from './remote-players.js';
 import { createFireworkRenderer } from './firework-renderer.js';
+import { isFireworkBox } from './firework-items.js';
 import { createProfilePreview } from './profile-preview.js';
 import { batchCampusColours, createCampusRendering } from './campus-rendering.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -348,7 +349,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         scene,
         camera,
         stats,
-        setHeldItem(item) { heldItem = item === 'sparkler' || item === 'firework_box' ? item : 'none'; },
+        setHeldItem(item) { heldItem = item === 'sparkler' || isFireworkBox(item) ? item : 'none'; },
         setFireworkBoxes:fireworks.setBoxes,
         getFireworkRefreshMs:fireworks.refreshMs,
         getFireworkStats:fireworks.stats,

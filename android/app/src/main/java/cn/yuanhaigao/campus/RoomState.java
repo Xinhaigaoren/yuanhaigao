@@ -135,7 +135,7 @@ final class RoomState {
         if (admin) ownerToken=p.token;
         push("system",null,p.name+"（#"+p.id+"）加入了房间");
         return "{\"ok\":true,\"id\":"+quote(p.id)+",\"token\":"+quote(p.token)+",\"admin\":"+admin+
-            ",\"room\":"+quote(roomId)+",\"now\":"+System.currentTimeMillis()+",\"time\":"+timeJson()+","+p.bag.fields()+"}";
+            ",\"room\":"+quote(roomId)+",\"itemsVersion\":2,\"now\":"+System.currentTimeMillis()+",\"time\":"+timeJson()+","+p.bag.fields()+"}";
     }
     private static double coordinate(String value, double bound, int precision) throws Fault {
         try {
@@ -191,7 +191,7 @@ final class RoomState {
                 out.append(m.json);
             }
         }
-        out.append("],\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
+        out.append("],\"itemsVersion\":2,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
             .append(",\"time\":").append(timeJson());
         if (counter(q.get("sinceWorld"),-1)!=revision) {
             out.append(",\"world\":{\"revision\":").append(revision).append(",\"board\":").append(quote(board))
@@ -275,16 +275,17 @@ final class RoomState {
         if (!p.admin) throw new Fault(403,"denied","只有房主可以使用指令");
         String[] parts=text.toLowerCase(Locale.ROOT).split("\\s+");
         if (parts.length==1 && parts[0].equals("/help"))
-            return notice("/give @s|玩家编号 烟花棒|烟花箱 [数量]　/time day|night|cycle　/list　/kick 玩家编号　/help");
+            return notice("/give @s|玩家编号 烟花棒|烟花箱|球形礼花|爱心礼花|星形礼花|圆环礼花 [数量] [小型|中型|大型|特大]　/time day|night|cycle　/list　/kick 玩家编号　/help");
         if (parts[0].equals("/give")) {
-            if (parts.length!=3 && parts.length!=4) throw RoomFireworks.bad("用法：/give @s 或玩家编号 烟花棒或烟花箱 [数量]");
+            if (parts.length<3 || parts.length>5) throw RoomFireworks.bad("用法：/give @s 或玩家编号 烟花棒、烟花箱或礼花 [数量] [尺寸]");
             String who=parts[1];
             Player target=("@s".equals(who) || "@p".equals(who)) ? p : byId.get(who.startsWith("#") ? who.substring(1) : who);
             if (target==null) throw new Fault(404,"invalid","找不到该玩家，可输入 /list 查看编号");
             String item=RoomFireworks.item(parts[2]);
-            int count=parts.length==4 ? RoomFireworks.quantity(parts[3]) : 1;
+            int count=parts.length>=4 ? RoomFireworks.quantity(parts[3]) : 1;
+            if (parts.length==5) item=RoomFireworks.withSize(item,parts[4]);
             boolean added=target.bag.grant(item,count);
-            String what=RoomFireworks.STICK.equals(item) ? "烟花棒" : "烟花箱";
+            String what=RoomFireworks.name(item);
             String message=added ? "已给 "+target.name+"（#"+target.id+"）"+what+" × "+count
                     : target.name+" 已经拥有可持续闪烁的烟花棒";
             String result="{\"ok\":true,\"notice\":"+quote(message)+","+p.bag.fields()+"}";

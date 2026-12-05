@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {mergeGeometries} from '../vendor/three/examples/jsm/utils/BufferGeometryUtils.js';
+import {fireworkItems, fireworkConfig, isFireworkBox} from './firework-items.js';
 
 const burnSeconds = 6;
 const maxHeld = 51;
@@ -36,7 +37,28 @@ function stickGeometry() {
         rod(grip.clone().lerp(tip,.23),grip.clone().lerp(tip,.31),.012,'#eebf67')]);
 }
 
-function boxShape() {
+function shapePath(c, shape) {
+    c.beginPath();
+    if (shape === 'heart') {
+        c.moveTo(0,46); c.bezierCurveTo(-89,-13,-51,-77,0,-36);
+        c.bezierCurveTo(51,-77,89,-13,0,46);
+    } else if (shape === 'star') {
+        for (let i=0;i<10;i++) {
+            const a=-Math.PI/2+i*Math.PI/5,r=i%2?27:61;
+            if(i)c.lineTo(Math.cos(a)*r,Math.sin(a)*r);else c.moveTo(Math.cos(a)*r,Math.sin(a)*r);
+        }
+        c.closePath();
+    } else {
+        c.arc(0,0,53,0,Math.PI*2);
+        if (shape === 'sphere') {
+            c.moveTo(-53,0);c.ellipse(0,0,53,19,0,Math.PI,Math.PI*3);
+            c.moveTo(0,-53);c.ellipse(0,0,19,53,0,-Math.PI/2,Math.PI*1.5);
+        }
+    }
+    c.stroke();
+}
+
+function boxShape(shape, size) {
     const canvas = document.createElement('canvas');
     canvas.width=512; canvas.height=256;
     const c=canvas.getContext('2d');
@@ -56,7 +78,16 @@ function boxShape() {
             c.fillStyle='#8a2227'; c.fillRect(-58,-58,116,116);
             c.strokeStyle='#f7ca83'; c.lineWidth=5; c.strokeRect(-58,-58,116,116); c.restore();
             c.fillStyle='#ffe4a6'; c.textAlign='center'; c.textBaseline='middle';
-            c.font='bold 72px "KaiTi","STKaiti","Noto Serif CJK SC",serif';c.fillText('春',128,130);
+            if (shape==='fountain') {
+                c.font='bold 72px "KaiTi","STKaiti","Noto Serif CJK SC",serif';c.fillText('春',128,130);
+            } else {
+                c.save();c.translate(128,127);c.strokeStyle='#ffe4a6';c.lineWidth=6;
+                shapePath(c,shape);c.restore();
+                const marks={small:1,medium:2,large:3,grand:4}[size]||2;
+                for(let i=0;i<marks;i++) {
+                    c.beginPath();c.arc(128+(i-(marks-1)*.5)*19,204,4,0,Math.PI*2);c.fill();
+                }
+            }
         } else {
             c.translate(128,128);
             for (let k=0;k<12;k++){
@@ -202,6 +233,83 @@ function fountain(p,box,elapsed,seed,count) {
     if(elapsed<burnSeconds-1.1)p.dot(box.x,base+.04,box.z,.25,palette[1]);
 }
 
+function aerial(p,box,elapsed,seed,count,right) {
+    const shape=box.shape;
+    const base=box.y+.46;
+    const {shots,height:apex,radius:scale,size,duration}=box.config;
+    const interval=(duration*.001-4.68)/(shots-1);
+    const first=Math.max(0,Math.ceil((elapsed-.18-4.3)/interval));
+    const lastShot=Math.min(shots-1,Math.floor((elapsed-.18)/interval));
+    for (let shot=first;shot<=lastShot;shot++) {
+        const t=elapsed-(.18+shot*interval);
+        if(t<0 || t>4.3)continue;
+        const q=seeds[(seed+shot*43)%seeds.length];
+        const flight=1.4, height=apex+(q.size-.5)*2;
+        const driftX=q.dx*scale*.2, driftZ=q.dz*scale*.2;
+        const cx=box.x+driftX, cy=base+height, cz=box.z+driftZ;
+        const color=shape==='heart'?palette[4]:shape==='star'?palette[1]:
+            shape==='ring'?palette[3]:palette[(seed+shot)%3+3];
+        if(t<flight) {
+            const progress=t/flight;
+            const rise=progress*(1.25-.25*progress);
+            const x=box.x+driftX*progress, y=base+height*rise, z=box.z+driftZ*progress;
+            p.dot(x,y,z,.24,palette[0],1.5);
+            for(let j=0;j<16;j++) {
+                const back=Math.max(0,progress-j*.012);
+                const power=(1-j/16)*.9;
+                p.dot(box.x+driftX*back,base+height*back*(1.25-.25*back),
+                    box.z+driftZ*back,.055+power*.045,palette[1],power);
+            }
+            continue;
+        }
+        const age=t-flight;
+        if(age>2.9)continue;
+        const spread=scale*(1-Math.exp(-age*2.4));
+        const last=Math.max(0,age-.065), prior=scale*(1-Math.exp(-last*2.4));
+        const fade=Math.min(1,Math.max(0,(2.9-age)/1.15));
+        const fall=-.55*age*age, oldFall=-.55*last*last;
+        if(age<.13)p.dot(cx,cy,cz,.55,palette[0],1.6*(1-age/.13));
+        const layers=size==='grand'?3:size==='large'?2:1;
+        const outline=layers>1?Math.ceil(count*.72):count;
+        for(let i=0;i<count;i++) {
+            const s=seeds[(i+seed+shot*37)%seeds.length];
+            const layer=i<outline?0:1+(i-outline)%(layers-1);
+            const members=layer?count-outline:outline;
+            const angle=(layer?i-outline:i)/members*Math.PI*2;
+            const layerRadius=layer===2?.36:layer===1?.65:1;
+            let dx,dy,dz;
+            if(shape==='sphere') {
+                dy=1-2*((layer?i-outline:i)+.5)/members;
+                const span=Math.sqrt(1-dy*dy), a=i*2.399963229728653;
+                dx=Math.cos(a)*span;dz=Math.sin(a)*span;
+            } else {
+                let horizontal,vertical;
+                if(shape==='heart') {
+                    horizontal=16*Math.sin(angle)**3/18;
+                    vertical=(13*Math.cos(angle)-5*Math.cos(2*angle)-2*Math.cos(3*angle)-Math.cos(4*angle))/18;
+                } else if(shape==='star') {
+                    const edge=angle/(Math.PI*2)*10, vertex=Math.floor(edge), f=edge-vertex;
+                    const a=Math.PI/2+vertex*Math.PI/5,b=a+Math.PI/5;
+                    const r=vertex%2?.43:1, next=vertex%2?1:.43;
+                    horizontal=Math.cos(a)*r*(1-f)+Math.cos(b)*next*f;
+                    vertical=Math.sin(a)*r*(1-f)+Math.sin(b)*next*f;
+                } else {
+                    horizontal=Math.cos(angle);vertical=Math.sin(angle);
+                }
+                // The outline stays upright and readable from either side of the campus.
+                dx=right.x*horizontal;dz=right.z*horizontal;
+                dy=vertical;
+            }
+            const flicker=.78+.22*Math.sin(age*28+s.phase*Math.PI*2);
+            const power=fade*flicker;
+            const shade=layer?palette[(seed+shot+layer)%palette.length]:color;
+            const x=cx+dx*spread*layerRadius,y=cy+dy*spread*layerRadius+fall,z=cz+dz*spread*layerRadius;
+            p.dot(x,y,z,.13+s.size*.07,shade,power*1.12);
+            p.trail(cx+dx*prior*layerRadius,cy+dy*prior*layerRadius+oldFall,cz+dz*prior*layerRadius,x,y,z,shade,power*.75);
+        }
+    }
+}
+
 function seedFor(id){
     const text=String(id);let h=0;
     for(let i=0;i<text.length;i++)h=(h*31+text.charCodeAt(i))>>>0;
@@ -209,19 +317,22 @@ function seedFor(id){
 }
 
 export function createFireworkRenderer(scene,camera) {
-    let hand,stick,boxesBatch,fx,clockOffset=0,boxes=[],activeMs=0,heads=0,liveBoxes=0;
+    let hand,stick,fx,clockOffset=0,boxes=[],activeMs=0,heads=0,liveBoxes=0,aerialBoxes=0;
+    const boxBatches=new Map();
     let pixels=1,now=0;
     const point=new THREE.Vector3(), transform=new THREE.Matrix4();
     const carriedBox=new THREE.Matrix4().makeRotationY(-.22).scale(new THREE.Vector3(.75,.75,.75)).setPosition(.49,.27,-.15);
     const frustum=new THREE.Frustum(), projector=new THREE.Matrix4(), bounds=new THREE.Sphere();
+    const right=new THREE.Vector3();
     const nearby=[];
     function brownMaterial(){return new THREE.MeshStandardMaterial({vertexColors:true,roughness:.8});}
-    function carton(){
-        if(!boxesBatch){
-            const {geometry,material}=boxShape();
-            boxesBatch=makeBatch(scene,'Held and placed festival boxes',geometry,material,256);
+    function carton(shape='fountain',size='medium'){
+        const key=shape==='fountain'?shape:shape+'_'+size;
+        if(!boxBatches.has(key)){
+            const {geometry,material}=boxShape(shape,size);
+            boxBatches.set(key,makeBatch(scene,'Festival boxes '+key,geometry,material,256));
         }
-        return boxesBatch;
+        return boxBatches.get(key);
     }
     function put(batch,matrix){if(batch.count<batch.instanceMatrix.count)batch.setMatrixAt(batch.count++,matrix);}
     function effect(){
@@ -232,21 +343,30 @@ export function createFireworkRenderer(scene,camera) {
         setBoxes(list,offset=0) {
             clockOffset=Number.isFinite(offset)?offset:0;
             boxes=(Array.isArray(list)?list:[]).filter(b=>b && [b.x,b.y,b.z].every(Number.isFinite))
-                .map(b=>({...b,seed:seedFor(b.id),pos:new THREE.Vector3(b.x,b.y,b.z),distance:0}));
+                .map(b=>{
+                    const config=fireworkConfig(b);
+                    return {...b,shape:config.shape,size:config.size,config,
+                        duration:config.duration*.001,seed:seedFor(b.id),
+                        pos:new THREE.Vector3(b.x,b.y,b.z),distance:0};
+                });
         },
         begin(height){
-            now=Date.now()+clockOffset;pixels=height*.5*camera.projectionMatrix.elements[5];activeMs=heads=liveBoxes=0;
-            for(const b of [hand,stick,boxesBatch])if(b)b.count=0;
+            now=Date.now()+clockOffset;pixels=height*.5*camera.projectionMatrix.elements[5];activeMs=heads=liveBoxes=aerialBoxes=0;
+            for(const b of [hand,stick])if(b)b.count=0;
+            for(const b of boxBatches.values())b.count=0;
             fx?.reset(pixels);
         },
         held(kind,matrix,id) {
-            if(kind!=='sparkler'&&kind!=='firework_box')return;
+            if(kind!=='sparkler'&&!isFireworkBox(kind))return;
             point.setFromMatrixPosition(matrix);
             const distance=point.distanceToSquared(camera.position);
             if(distance>65*65)return;
             hand??=makeBatch(scene,'Festival mittens',handGeometry(),brownMaterial(),maxHeld);
             put(hand,matrix);
-            if(kind==='firework_box'){put(carton(),transform.multiplyMatrices(matrix,carriedBox));return;}
+            if(isFireworkBox(kind)){
+                const item=fireworkItems[kind];
+                put(carton(item.shape,item.size),transform.multiplyMatrices(matrix,carriedBox));return;
+            }
             stick??=makeBatch(scene,'Handheld sparklers',stickGeometry(),brownMaterial(),maxHeld);
             put(stick,matrix);
             if(distance>40*40)return;
@@ -256,30 +376,45 @@ export function createFireworkRenderer(scene,camera) {
             activeMs=80;
         },
         finish() {
-            if (!hand && !boxesBatch && !boxes.length) return;
+            if (!hand && !boxBatches.size && !boxes.length) return;
             nearby.length=0;
             if(boxes.length) {
                 camera.updateMatrixWorld();
                 frustum.setFromProjectionMatrix(projector.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+                right.setFromMatrixColumn(camera.matrixWorld,0);right.y=0;right.normalize();
             }
             for(const b of boxes){
                 const age=b.litAt>0?Math.max(0,(now-b.litAt)*.001):-1;
-                if(age>=burnSeconds)continue;
+                if(age>=b.duration)continue;
+                const high=b.shape!=='fountain';
                 const d=b.pos.distanceToSquared(camera.position);
-                if(d>115*115)continue;
-                bounds.center.copy(b.pos);bounds.center.y+= age>=0?1.8:.22; bounds.radius=age>=0?2.8:.45;
+                const reach=high?280:115;
+                if(d>reach*reach)continue;
+                bounds.center.copy(b.pos);
+                bounds.center.y+=age>=0?(high?b.config.height*.58:1.8):.22;
+                bounds.radius=age>=0?(high?b.config.height*.6+b.config.radius+4:2.8):.45;
                 if(!frustum.intersectsSphere(bounds))continue;
-                put(carton(),transform.makeTranslation(b.x,b.y,b.z));
-                if(age>=0 && d<90*90){b.distance=d;nearby.push(b);}
+                put(carton(b.shape,b.size),transform.makeTranslation(b.x,b.y,b.z));
+                const effectReach=high?260:90;
+                if(age>=0 && d<effectReach*effectReach){b.distance=d;nearby.push(b);}
             }
             nearby.sort((a,b)=>a.distance-b.distance);
             for(const [i,b] of nearby.entries()){
-                const count=i<5?(b.distance<24*24?120:70):i<12?36:10;
-                fountain(effect(),b,Math.max(0,(now-b.litAt)*.001),b.seed,count);
+                const elapsed=Math.max(0,(now-b.litAt)*.001);
+                if(b.shape==='fountain') {
+                    const count=i<5?(b.distance<24*24?120:70):i<12?36:10;
+                    fountain(effect(),b,elapsed,b.seed,count);
+                } else {
+                    const detail=i<4?b.config.richness:i<12?Math.min(80,b.config.richness):40;
+                    const remaining=Math.max(0,3000-(fx?.counts().particles||0));
+                    const count=Math.max(8,Math.min(detail,Math.floor(remaining/((nearby.length-i)*3))));
+                    aerial(effect(),b,elapsed,b.seed,count,right);
+                    aerialBoxes++;
+                }
                 liveBoxes++;
             }
-            if(liveBoxes)activeMs=55;
-            for(const b of [hand,stick,boxesBatch]){
+            if(liveBoxes)activeMs=aerialBoxes?33:55;
+            for(const b of [hand,stick,...boxBatches.values()]){
                 if(!b)continue;
                 b.visible=b.count>0;
                 if(b.visible){b.instanceMatrix.clearUpdateRanges();b.instanceMatrix.addUpdateRange(0,b.count*16);b.instanceMatrix.needsUpdate=true;}
@@ -288,6 +423,8 @@ export function createFireworkRenderer(scene,camera) {
             heads=fx?.counts().particles||0;
         },
         refreshMs:()=>activeMs,
-        stats:()=>({held:hand?.count||0,sticks:stick?.count||0,boxes:boxesBatch?.count||0,lit:liveBoxes,particles:heads}),
+        stats:()=>({held:hand?.count||0,sticks:stick?.count||0,
+            boxes:[...boxBatches.values()].reduce((sum,b)=>sum+b.count,0),
+            lit:liveBoxes,aerial:aerialBoxes,particles:heads}),
     };
 }

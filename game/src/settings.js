@@ -20,6 +20,28 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
     onRefreshLiveWeather = () => false}) {
     const toggle = document.getElementById('settings-toggle');
     const panel = document.getElementById('settings-panel');
+    const tabs = Array.from(panel.querySelectorAll('[role="tab"]'));
+    const mark = document.querySelector('#intro-brand img');
+    if (mark) panel.querySelector('#settings-brand').src = mark.src;
+    function selectTab(active, focus = false) {
+        for (const tab of tabs) {
+            const selected = active === tab;
+            tab.setAttribute('aria-selected', String(selected));
+            tab.tabIndex = selected ? 0 : -1;
+            document.getElementById(tab.getAttribute('aria-controls')).hidden = !selected;
+        }
+        if (focus) active.focus({preventScroll:true});
+    }
+    for (const tab of tabs) {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', event => {
+            const index = tabs.indexOf(tab);
+            const next = {ArrowRight:index + 1, ArrowLeft:index - 1, Home:0, End:tabs.length - 1}[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            selectTab(tabs[(next + tabs.length) % tabs.length], true);
+        });
+    }
     const quality = panel.querySelector('.settings-quality');
     const renderSize = panel.querySelector('#settings-render-size');
     const frameLimit = panel.querySelector('#settings-frame-limit');
@@ -164,6 +186,7 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
         else if (climateState.weather !== 'live') notes.push('自动模式跟随真实日期。');
         if (climateState.online && climateState.supported && climateState.liveSupported !== true) notes.push('实时天气需要房间升级到 3.1。');
         if (climateState.weather === 'snow' && climateState.resolvedSeason !== 'winter') notes.push('手动飘雪仅在冬季出现。');
+        if (climateState.resolvedSeason === 'winter') notes.push('空手到中心广场或西足球场，点「滚个雪球」后向前走。');
         textIfChanged(climateStatus, climateError || notes.join(''));
         refreshLiveWeather();
     }
@@ -323,7 +346,7 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
                 frameLimit.value = String(getFrameLimit());
                 if (!panel.open) {
                     panel.showModal();
-                    quality.querySelector(':checked')?.focus({preventScroll: true});
+                    tabs.find(tab => tab.tabIndex === 0)?.focus({preventScroll:true});
                 }
             } else if (panel.open) {
                 panel.close();

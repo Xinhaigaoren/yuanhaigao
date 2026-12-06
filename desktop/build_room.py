@@ -10,7 +10,7 @@ DESKTOP = Path(__file__).resolve().parent
 PACKAGE = Path('cn/yuanhaigao/campus')
 SHARED = Path('android/app/src/main/java') / PACKAGE
 ROOM_CLASSES = ['CampusDoorIds.java', 'CampusGroundData.java', 'FireworkGround.java',
-                'RoomFireworks.java', 'LanRoomServer.java', 'RoomState.java']
+                'RoomFireworks.java', 'LanRoomServer.java', 'RoomSnowStore.java', 'RoomState.java']
 
 
 def build(out, assets):

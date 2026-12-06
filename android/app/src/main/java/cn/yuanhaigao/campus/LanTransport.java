@@ -28,12 +28,14 @@ final class LanTransport {
     static final int DEFAULT_PORT = 18761;
     private static final int MAX_RESPONSE = 256 * 1024;
     private final LanRoomServer.Assets assets;
+    private final java.io.File snowSave;
     private LanRoomServer server;
     private Socket pending;
     private InetSocketAddress target;
     private boolean closed;
 
-    LanTransport(LanRoomServer.Assets assets) { this.assets = assets; }
+    LanTransport(LanRoomServer.Assets assets) { this(assets,null); }
+    LanTransport(LanRoomServer.Assets assets,java.io.File snowSave) { this.assets=assets;this.snowSave=snowSave; }
 
     static InetSocketAddress endpoint(String input) throws IOException {
         String raw = input == null ? "" : input.trim();
@@ -116,12 +118,12 @@ final class LanTransport {
         List<String> ips = localAddresses();
         if (ips.isEmpty()) throw new IOException("请先连接 Wi-Fi 或开启手机热点，再创建房间。");
         if (server == null) {
-            LanRoomServer candidate = new LanRoomServer(assets);
+        LanRoomServer candidate = new LanRoomServer(assets,snowSave);
             try {
                 candidate.start(DEFAULT_PORT);
             } catch (BindException occupied) {
                 candidate.close();
-                candidate = new LanRoomServer(assets);
+            candidate = new LanRoomServer(assets,snowSave);
                 try { candidate.start(0); }
                 catch (IOException failed) { candidate.close(); throw failed; }
             } catch (IOException failed) { candidate.close(); throw failed; }

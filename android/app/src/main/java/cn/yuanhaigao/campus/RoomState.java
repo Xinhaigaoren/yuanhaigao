@@ -1,5 +1,7 @@
 package cn.yuanhaigao.campus;
 
+import java.io.File;
+import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.HashMap;
@@ -12,7 +14,7 @@ import java.util.Set;
 import java.util.Calendar;
 import java.util.TimeZone;
 
-/** In-memory authority for one LAN room, shared by the Android and desktop hosts. */
+/** Authority for one LAN room, shared by the Android and desktop hosts. */
 final class RoomState {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final long IDLE_MS = 70000;
@@ -22,12 +24,14 @@ final class RoomState {
     private final ArrayDeque<Message> history = new ArrayDeque<>();
     private final Set<String> openDoors = new LinkedHashSet<>();
     private final RoomFireworks fireworks = new RoomFireworks();
-    private String mode = "day", board = "", ownerToken;
+    private String mode = "real", board = "", ownerToken;
     private String season = "auto", weather = "auto";
     private long climateRevision;
     private LiveWeather liveWeather;
     private final Map<String, Snowball> snowballs = new LinkedHashMap<>();
-    private long snowballsRevision;
+    private final RoomSnowStore snowStore;
+    private long snowballsRevision, nextSnowball=1, lastSnowSave;
+    private boolean snowDirty, snowSaveFailed, closed;
     private long snowCalendarNow = Long.MIN_VALUE, snowCalendarNext;
     private boolean snowCalendarWinter;
     private final long started = System.nanoTime();
@@ -51,11 +55,32 @@ final class RoomState {
         final String json;
         Message(long seq, String json) { this.seq = seq; this.json = json; }
     }
-    private static final class Snowball {
+    static final class Snowball {
         String id, owner, holder = "";
         double x, y, z, radius = .18;
-        long moved, touched;
+        long moved;
     }
+    RoomState() { this(null); }
+    RoomState(File saveBase) {
+        snowStore=saveBase==null?null:new RoomSnowStore(saveBase);
+        if (snowStore!=null) {
+            snowStore.load(snowballs);
+            for (Snowball ball:snowballs.values()) {
+                nextSnowball=Math.max(nextSnowball,1+Long.parseLong(ball.id.substring(5)));
+                nextId=Math.max(nextId,1+Long.parseLong(ball.owner));
+            }
+        }
+    }
+    private void saveSnow(long now, boolean force) {
+        if (snowStore==null || !snowDirty || (!force && now-lastSnowSave<1800)) return;
+        lastSnowSave=now;
+        try { snowStore.save(snowballs.values()); snowDirty=false; snowSaveFailed=false; }
+        catch (IOException ex) {
+            if (!snowSaveFailed) System.err.println("雪球存档暂时无法写入："+ex.getMessage());
+            snowSaveFailed=true;
+        }
+    }
+    synchronized void close() { closed=true; saveSnow(elapsed(),true); }
     private static final class LiveWeather {
         int code;
         String condition;
@@ -197,27 +222,31 @@ final class RoomState {
     }
     private void releaseSnowballs(String player,long now) {
         for (Snowball ball:snowballs.values()) if (player.equals(ball.holder)) {
-            ball.holder=""; ball.touched=now; snowballsRevision++;
+            ball.holder=""; snowballsRevision++; saveSnow(now,true);
         }
     }
     private void expireSnowballs(long now) {
-        if (!snowWinter()) {
-            if (!snowballs.isEmpty()) { snowballs.clear(); snowballsRevision++; }
-            return;
-        }
-        Iterator<Snowball> iter=snowballs.values().iterator();
-        while (iter.hasNext()) {
-            Snowball ball=iter.next();
+        boolean winter=snowWinter();
+        for (Snowball ball:snowballs.values()) {
             if (!ball.holder.isEmpty()) {
                 Player holder=byId.get(ball.holder);
-                if (holder==null || now-ball.moved>2500 || !"none".equals(holder.bag.held) ||
+                if (!winter || holder==null || now-ball.moved>2500 || !"none".equals(holder.bag.held) ||
                         "air".equals(holder.movement) || Math.hypot(ball.x-holder.x,ball.z-holder.z)>5 ||
                         Math.abs(ball.y-holder.y)>1) {
-                    ball.holder=""; ball.touched=now; snowballsRevision++;
+                    ball.holder=""; snowballsRevision++; saveSnow(now,true);
                 }
-            } else if (now-ball.touched>=12*60*1000) {
-                iter.remove(); snowballsRevision++;
             }
+        }
+        saveSnow(now,false);
+    }
+    private void snowClear(Snowball moving,double x,double y,double z,double radius) throws Fault {
+        double ax=moving==null?x:moving.x, az=moving==null?z:moving.z;
+        double dx=x-ax, dz=z-az, length=dx*dx+dz*dz;
+        for (Snowball other:snowballs.values()) {
+            if (other==moving || Math.abs(other.y-y)>2*(radius+other.radius)) continue;
+            double t=length==0?0:Math.max(0,Math.min(1,((other.x-ax)*dx+(other.z-az)*dz)/length));
+            if (Math.hypot(other.x-ax-t*dx,other.z-az-t*dz)<radius+other.radius+.015)
+                throw new Fault(409,"busy","旁边已有雪球，请换个位置");
         }
     }
     private String snowballsJson() {
@@ -234,7 +263,7 @@ final class RoomState {
         return out.append("]}").toString();
     }
     private String snowballReply() {
-        return "{\"ok\":true,\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+"}";
+        return "{\"ok\":true,\"snowballsVersion\":2,\"snowballs\":"+snowballsJson()+"}";
     }
     private static double snowCoordinate(String value,double bound) throws Fault {
         return coordinate(value,bound,1000);
@@ -263,7 +292,7 @@ final class RoomState {
                     try { snowPlayerReady(p); moveSnowball(p,ball,q,now); }
                     catch (Fault ignored) { /* Leave the last authoritative point. */ }
                 }
-                ball.holder=""; ball.touched=now; snowballsRevision++;
+                ball.holder=""; snowballsRevision++; saveSnow(now,true);
             }
             return snowballReply();
         }
@@ -280,13 +309,12 @@ final class RoomState {
             double x=snowCoordinate(q.get("x"),2048),y=snowCoordinate(q.get("y"),512),z=snowCoordinate(q.get("z"),2048);
             snowNear(p,x,y,z);
             if (!FireworkGround.canPlace(x,y,z)) throw new Fault(400,"invalid","请在室外平坦积雪处开始");
-            String id="snow-"+p.id;
-            Snowball ball=snowballs.get(id);
-            if (ball!=null && !ball.holder.isEmpty()) throw new Fault(409,"busy","你的雪球正由另一位同学推动");
-            if (ball==null && snowballs.size()>=50) throw new Fault(409,"full","场上雪球已满，请接着滚附近的雪球");
-            if (ball==null) { ball=new Snowball();ball.id=id;ball.owner=p.id;snowballs.put(id,ball); }
-            ball.x=x;ball.y=y;ball.z=z;ball.radius=.18;ball.holder=p.id;ball.moved=ball.touched=now;
-            p.lastSnowAction=now;snowballsRevision++;
+            if (snowballs.size()>=RoomSnowStore.LIMIT) throw new Fault(409,"full","场上雪球已满，请接着滚附近的雪球");
+            snowClear(null,x,y,z,.18);
+            Snowball ball=new Snowball();ball.id="snow-"+nextSnowball++;ball.owner=p.id;
+            ball.x=x;ball.y=y;ball.z=z;ball.holder=p.id;ball.moved=now;
+            snowballs.put(ball.id,ball);p.lastSnowAction=now;snowballsRevision++;
+            snowDirty=true;saveSnow(now,true);
             return snowballReply();
         }
         Snowball ball=snowballs.get(q.get("id"));
@@ -296,12 +324,12 @@ final class RoomState {
             if (!ball.holder.isEmpty() && !p.id.equals(ball.holder)) throw new Fault(409,"busy","另一位同学正在滚这个雪球");
             snowNear(p,ball.x,ball.y,ball.z);
             boolean changed=!p.id.equals(ball.holder);
-            ball.holder=p.id;ball.moved=ball.touched=now;p.lastSnowAction=now;
+            ball.holder=p.id;ball.moved=now;p.lastSnowAction=now;
             if (changed) snowballsRevision++;
             return snowballReply();
         }
         if (!p.id.equals(ball.holder)) throw new Fault(403,"denied","请先接手这个雪球");
-        if (moveSnowball(p,ball,q,now)) snowballsRevision++;
+        if (moveSnowball(p,ball,q,now)) { snowballsRevision++; saveSnow(now,false); }
         return snowballReply();
     }
     private boolean moveSnowball(Player p,Snowball ball,Map<String,String> q,long now) throws Fault {
@@ -316,13 +344,15 @@ final class RoomState {
                 !FireworkGround.canReach(ball.x,ball.y+.28,ball.z,x,y+.28,z))
             throw new Fault(400,"invalid","请沿着积雪地面推动雪球");
         boolean changed=ball.x!=x || ball.y!=y || ball.z!=z;
-        if (distance>0) ball.radius=Math.min(.85,Math.cbrt(ball.radius*ball.radius*ball.radius+distance*.004));
-        ball.x=x;ball.y=y;ball.z=z;ball.moved=ball.touched=now;p.lastSnowAction=now;
+        double radius=Math.min(.85,Math.cbrt(ball.radius*ball.radius*ball.radius+distance*.004));
+        if (changed) { snowClear(ball,x,y,z,radius); snowDirty=true; }
+        if (distance>0) ball.radius=radius;
+        ball.x=x;ball.y=y;ball.z=z;ball.moved=now;p.lastSnowAction=now;
         return changed;
     }
     private String climateReply(String message) {
         return "{\"ok\":true,\"climateVersion\":1,\"liveWeatherVersion\":1,\"now\":"+System.currentTimeMillis()+",\"climate\":"+climateJson()+
-                ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+
+                ",\"snowballsVersion\":2,\"snowballs\":"+snowballsJson()+
                 (message == null ? "" : ",\"notice\":"+quote(message))+"}";
     }
     private static boolean validSeason(String value) {
@@ -419,7 +449,7 @@ final class RoomState {
         return "{\"ok\":true,\"id\":"+quote(p.id)+",\"token\":"+quote(p.token)+",\"admin\":"+admin+
             ",\"room\":"+quote(roomId)+",\"itemsVersion\":6,\"climateVersion\":1,\"liveWeatherVersion\":1,\"now\":"+System.currentTimeMillis()+
             ",\"time\":"+timeJson()+",\"climate\":"+climateJson()+
-            ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+
+            ",\"snowballsVersion\":2,\"snowballs\":"+snowballsJson()+
             ",\"gameModesVersion\":1,\"gameMode\":"+gameModeJson(p)+","+p.bag.fields()+"}";
     }
     private static double coordinate(String value, double bound, int precision) throws Fault {
@@ -478,7 +508,7 @@ final class RoomState {
         }
         out.append("],\"itemsVersion\":6,\"climateVersion\":1,\"liveWeatherVersion\":1,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
             .append(",\"time\":").append(timeJson()).append(",\"climate\":").append(climateJson());
-        out.append(",\"snowballsVersion\":1");
+        out.append(",\"snowballsVersion\":2");
         out.append(",\"gameModesVersion\":1,\"gameMode\":").append(gameModeJson(p));
         if (counter(q.get("sinceSnowballs"),-1)!=snowballsRevision)
             out.append(",\"snowballs\":").append(snowballsJson());
@@ -565,7 +595,7 @@ final class RoomState {
         if (!p.admin) throw new Fault(403,"denied","只有房主可以使用指令");
         String[] parts=text.toLowerCase(Locale.ROOT).split("\\s+");
         if (parts.length==1 && parts[0].equals("/help"))
-            return notice("/give @s|玩家编号 烟花棒|烟花箱|礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/give @s 窜天猴|飞天水母|地面陀螺|七彩转轮|彩珠筒|鞭炮 [数量]　/season auto|spring|summer|autumn|winter　/weather auto|clear|snow|live　/gamemode normal|infinite|spectator [@s|玩家编号]　/time day|night|cycle　/list　/kick 玩家编号　/help");
+            return notice("/give @s|玩家编号 烟花棒|烟花箱|礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/give @s 窜天猴|飞天水母|地面陀螺|七彩转轮|彩珠筒|鞭炮 [数量]　/season auto|spring|summer|autumn|winter　/weather auto|clear|snow|live　/gamemode normal|infinite|spectator [@s|玩家编号]　/time real|day|night|cycle　/list　/kick 玩家编号　/help");
         if (parts[0].equals("/give")) {
             if (parts.length<3 || parts.length>5) throw RoomFireworks.bad("用法：/give @s 或玩家编号 烟花棒、烟花箱或礼花 [数量] [尺寸]");
             String who=parts[1];
@@ -591,9 +621,9 @@ final class RoomState {
             return notice(list.toString());
         }
         if (parts.length==2 && parts[0].equals("/time") &&
-                (parts[1].equals("day") || parts[1].equals("night") || parts[1].equals("cycle"))) {
+                (parts[1].equals("real") || parts[1].equals("day") || parts[1].equals("night") || parts[1].equals("cycle"))) {
             mode=parts[1]; epoch=System.currentTimeMillis();
-            push("system",null,"房主将校园时间设为"+(mode.equals("day")?"白天":mode.equals("night")?"夜晚":"昼夜轮换"));
+            push("system",null,"房主将校园时间设为"+(mode.equals("real")?"海林实时时间":mode.equals("day")?"白天":mode.equals("night")?"夜晚":"昼夜轮换"));
             return notice("房间时间已更新");
         }
         if (parts.length==2 && parts[0].equals("/season")) return climate(p,parts[1],null);
@@ -611,6 +641,7 @@ final class RoomState {
     }
     private long elapsed() { return 1+(System.nanoTime()-started)/1000000; }
     synchronized String request(String path, Map<String,String> q) throws Fault {
+        if (closed) throw new Fault(401,"gone","房间已关闭");
         long now=elapsed();
         expire(now);
         if (path.equals("join")) return join(q,now);

@@ -411,7 +411,8 @@ async function boot() {
     snowballs = createSnowballs({scene:engine.scene, controller, world,
         getClimate:engine.getClimateState, getSnowGround:engine.getSnowGround,
         getHeldItem:engine.getHeldItem,
-        getSession:() => ({connected:lan.isConnected(), id:lan.status().id, supported:lan.hasSnowballSupport()}),
+        getSession:() => ({connected:lan.isConnected(), id:lan.status().id, supported:lan.hasSnowballSupport(),
+            multiple:lan.canParkMultipleSnowballs()}),
         sendAction:change => lan.sendSnowballAction(change),
         onChange:() => { nextDoorCheck = 0; loop.wake(); }, wake:loop.wake});
     cleanScreen = createCleanScreen({canToggle:() => playing && !overlay && controller.enabled,
@@ -602,8 +603,9 @@ async function boot() {
         if (!controller.enabled || controller.gameMode === 'spectator' || controller.safeReturnPending) return false;
         refreshInteraction();
         if (doorPrompt.hidden || doorPrompt.disabled) return false;
-        if (currentSnowball) snowballs.interact(currentSnowball.id);
-        else if (currentItem) items.interact(currentItem.id);
+        if (currentSnowball) {
+            if (snowballs.interact(currentSnowball.id) && currentSnowball.kind === 'snowball') touch.setRunning(false);
+        } else if (currentItem) items.interact(currentItem.id);
         else if (interaction === currentActivity) activities.interact(currentActivity.id);
         else doors.interact(currentDoor.id, lan.isConnected() ? change => lan.sendWorld(change) : null);
         refreshInteraction();

@@ -37,6 +37,7 @@ export function createLanInterface(actions) {
       <form id="lan-entry">
         <label for="lan-address">房主地址</label>
         <div class="lan-line"><input id="lan-address" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="例如 192.168.1.8:18761"><button id="lan-join" class="lan-primary" type="submit">加入房间</button></div>
+        <a id="lan-direct" hidden referrerpolicy="no-referrer">直接打开房间网页</a>
         <button id="lan-host" type="button" hidden>在本机创建房间</button>
       </form>
       <section id="lan-inside" hidden>
@@ -77,6 +78,13 @@ export function createLanInterface(actions) {
     </div>`;
     game.append(room, chat);
     const address = byId('lan-address'), invite = byId('lan-invite'), input = byId('lan-text');
+    const direct = byId('lan-direct');
+    function setDirectLink(url) {
+        if (url) direct.href = url;
+        else direct.removeAttribute('href');
+        direct.hidden = !url;
+    }
+    address.addEventListener('input', () => setDirectLink(''));
     const messages = byId('lan-messages');
     let panel = null, unread = 0, logOwner = null, connectionName = '', toastTimer = 0;
     let composing = false, confirmedAt = -Infinity, sending = false;
@@ -193,7 +201,7 @@ export function createLanInterface(actions) {
             input.focus({preventScroll:true});
         }
     }
-    return {append, notify, setOpen,
+    return {append, notify, setOpen, setDirectLink,
         setAddress(value) { address.value = value; },
         primeCommand() { if (!input.value) input.value = '/'; },
         render({phase, admin, id, url, status, native, hostBridge, hosting, itemsSupported, aerialSupported, patternSupported, showSupported, naturalSupported, noveltySupported}) {

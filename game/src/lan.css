@@ -10,7 +10,7 @@ html:not([data-touch="true"]) #lan-chat-open { top: calc(var(--tool-top) + var(-
 #lan-toast { position: absolute; bottom: 18%; left: 50%; transform: translateX(-50%); max-width: 62vw; padding: 7px 12px; border-radius: 8px; color: #fffbe3; background: #1e382fe8; font-size: 13px; text-align: center; }
 .lan-dialog {
     width: min(30rem, calc(100vw - 24px)); max-height: min(85dvh, 38rem); overflow-y: auto; overscroll-behavior: contain;
-    margin: auto; border: 1px solid #829b87; border-radius: 14px; padding: 0; background: #243c32; color: #f4f5e7;
+    margin: auto; border: 1px solid #b07c76; border-radius: 14px; padding: 0; background: #5a242b; color: #fff5eb;
     box-shadow: 0 8px 36px #13272077; font: inherit;
 }
 .lan-dialog:not([open]) { display: none; }
@@ -21,7 +21,7 @@ html:not([data-touch="true"]) #lan-chat-open { top: calc(var(--tool-top) + var(-
 .lan-dialog h2 { font-size: 21px; }
 .lan-dialog h3, .lan-dialog label { font-size: 14px; font-weight: 650; }
 .lan-dialog h3 { margin-top: 12px; }
-#lan-room-status, #lan-commands { margin: 8px 0; color: #d6e2cc; font-size: 13px; }
+#lan-room-status, #lan-commands { margin: 8px 0; color: #f1d8ca; font-size: 13px; }
 #lan-give-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 #lan-give-choices[hidden] { display: none; }
 #lan-give-choices button { min-height: 34px; font-size: 13px; }
@@ -29,28 +29,29 @@ html:not([data-touch="true"]) #lan-chat-open { top: calc(var(--tool-top) + var(-
 #lan-give-aerial[hidden], #lan-give-novelty[hidden] { display:none; }
 #lan-give-aerial label, #lan-give-novelty label { display:grid; gap:3px; font-size:12px; }
 #lan-give-aerial select, #lan-give-novelty select {
-    min-height:38px; border:1px solid #819984; border-radius:8px; padding:5px 8px;
-    font:16px system-ui,sans-serif; background:#304a3d; color:#f7f9ed;
+    min-height:38px; border:1px solid #aa7a74; border-radius:8px; padding:5px 8px;
+    font:16px system-ui,sans-serif; background:#713a40; color:#fff3ea;
 }
 .lan-dialog header > div, .lan-dialog .lan-line, .lan-actions { display: flex; gap: 7px; align-items: center; }
 .lan-dialog .lan-line { margin: 5px 0 10px; }
+#lan-direct { color: #ffe0bd; text-underline-offset: 3px; }
 .lan-dialog input, .lan-dialog button {
-    min-height: 42px; border: 1px solid #819984; border-radius: 8px; font: inherit; font-size: 14px;
-    color: #f7f9ed; background: #304a3d; padding: 7px 11px;
+    min-height: 42px; border: 1px solid #aa7a74; border-radius: 8px; font: inherit; font-size: 14px;
+    color: #fff3ea; background: #713a40; padding: 7px 11px;
 }
-.lan-dialog input { min-width: 0; flex: 1; background: #192e25; font-size: 16px; }
-.lan-dialog input::placeholder { color: #b3c5b6; }
-.lan-dialog input:focus-visible, .lan-dialog button:focus-visible { outline: 2px solid #d6eca8; outline-offset: 1px; }
+.lan-dialog input { min-width: 0; flex: 1; background: #451e25; font-size: 16px; }
+.lan-dialog input::placeholder { color: #e6c3b9; }
+.lan-dialog input:focus-visible, .lan-dialog button:focus-visible { outline: 2px solid #ffd4b2; outline-offset: 1px; }
 .lan-dialog button { cursor: pointer; touch-action: manipulation; }
 .lan-dialog button:disabled { opacity: .55; }
-.lan-dialog button.lan-primary { background: #d6e6b5; color: #213c2c; border-color: #d6e6b5; font-weight: 650; }
+.lan-dialog button.lan-primary { background: #ffe0c4; color: #572028; border-color: #ffe0c4; font-weight: 650; }
 .lan-actions { justify-content: flex-end; }
 #lan-people { list-style: none; padding: 0; margin: 5px 0 10px; display: flex; gap: 5px; flex-wrap: wrap; max-height: 6rem; overflow-y: auto; }
-#lan-people li { border-radius: 6px; background: #314b3e; padding: 2px 6px; font-size: 12px; }
-#lan-messages { height: clamp(64px, 31dvh, 280px); margin: 10px 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 5px 8px; border: 1px solid #657e6b; border-radius: 8px; background: #1b3028; }
+#lan-people li { border-radius: 6px; background: #783e43; padding: 2px 6px; font-size: 12px; }
+#lan-messages { height: clamp(64px, 31dvh, 280px); margin: 10px 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; padding: 5px 8px; border: 1px solid #657e6b; border-radius: 8px; background: #452329; }
 #lan-messages li { padding: 4px 0; line-height: 1.4; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 14px; }
-#lan-messages b { color: #cee0ac; }
-#lan-messages .lan-notice { color: #c1d0c2; font-size: 12px; }
+#lan-messages b { color: #ffdfbc; }
+#lan-messages .lan-notice { color: #e8cbc2; font-size: 12px; }
 #lan-chat .lan-line { margin: 0; }
 .lan-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (orientation: landscape) and (max-height: 460px) {

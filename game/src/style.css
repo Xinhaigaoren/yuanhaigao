@@ -2,10 +2,10 @@
     font-family: "Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
     color: #f8f4e7;
     background: #253936;
-    --panel: rgba(21, 38, 36, .86);
-    --line: rgba(226, 233, 221, .23);
-    --mint: #e6e9c9;
-    --muted: #c4d0c6;
+    --panel: rgba(93, 30, 36, .90);
+    --line: rgba(255, 230, 213, .38);
+    --mint: #ffe4ca;
+    --muted: #f0d7cb;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }

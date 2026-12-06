@@ -61,107 +61,122 @@
         <dialog class="settings-panel" id="settings-panel" aria-labelledby="settings-title">
             <div class="settings-page">
                 <div class="settings-content">
-                    <h2 id="settings-title">游戏设置</h2>
-                    <section class="settings-profile" aria-label="我的角色">
-                        <canvas id="profile-preview" width="240" height="280" role="img" aria-label="校服角色正面预览"></canvas>
-                        <div class="profile-fields">
-                            <label class="profile-nickname" for="settings-nickname">
-                                <span>角色昵称 <small id="nickname-limit">最多 12 个字</small></span>
-                                <input type="text" id="settings-nickname" dir="auto" autocomplete="off" enterkeyhint="done" spellcheck="false" aria-describedby="nickname-limit">
-                            </label>
-                            <fieldset class="profile-colors">
-                                <legend>校徽颜色</legend>
-                                <div class="settings-options">
-                                    <label><input type="radio" name="badge-color" value="red"><span>红</span></label>
-                                    <label><input type="radio" name="badge-color" value="green"><span>绿</span></label>
-                                    <label><input type="radio" name="badge-color" value="blue" checked><span>蓝</span></label>
-                                </div>
-                            </fieldset>
-                        </div>
-                    </section>
-                    <section class="settings-game-mode" aria-label="游戏模式">
-                        <label class="settings-frame"><span>游戏模式</span>
-                            <select id="settings-game-mode" aria-describedby="settings-game-mode-status">
-                                <option value="normal" selected>正常</option>
-                                <option value="infinite">无限</option>
-                                <option value="spectator">旁观</option>
-                            </select>
-                        </label>
-                        <p id="settings-game-mode-status" role="status" aria-live="polite">按现有物资游玩校园。</p>
-                    </section>
-                    <fieldset class="settings-quality">
-                        <legend>画质</legend>
-                        <div class="settings-options">
-                            <label><input type="radio" name="game-quality" value="clear" checked><span>清晰</span></label>
-                            <label><input type="radio" name="game-quality" value="balanced"><span>均衡</span></label>
-                            <label><input type="radio" name="game-quality" value="power"><span>省电</span></label>
-                        </div>
-                        <div id="settings-render-size" role="status"></div>
-                    </fieldset>
-                    <label class="settings-frame">
-                        <span>帧率上限<small id="settings-movement-fps" hidden></small></span>
-                        <select id="settings-frame-limit">
-                            <option value="auto" selected>自适应（30–60 帧）</option>
-                            <option value="24">24 帧</option>
-                            <option value="30">30 帧</option>
-                            <option value="60">60 帧（更耗电）</option>
-                        </select>
-                    </label>
-                    <label class="settings-frame settings-time"><span id="settings-time-label">校园时间</span>
-                        <select id="settings-time" aria-labelledby="settings-time-label">
-                            <option value="day">白天</option>
-                            <option value="night">夜晚</option>
-                            <option value="cycle">日夜轮换</option>
-                        </select>
-                    </label>
-                    <section class="settings-climate" aria-label="季节与天气">
-                        <label class="settings-frame"><span>校园季节</span>
-                            <select id="settings-season" aria-describedby="settings-climate-status">
-                                <option value="auto" selected>跟随日期</option>
-                                <option value="spring">春季</option>
-                                <option value="summer">夏季</option>
-                                <option value="autumn">秋季</option>
-                                <option value="winter">冬季</option>
-                            </select>
-                        </label>
-                        <label class="settings-frame"><span>校园天气</span>
-                            <select id="settings-weather" aria-describedby="settings-climate-status">
-                                <option value="auto" selected>自动</option>
-                                <option value="clear">晴天</option>
-                                <option value="snow">飘雪（冬季）</option>
-                                <option value="live">海林实时天气</option>
-                            </select>
-                        </label>
-                        <p id="settings-climate-status" role="status" aria-live="polite">自动模式跟随现实日期。</p>
-                        <section class="settings-live-weather" id="settings-live-weather" aria-label="海林实时天气" aria-busy="false" hidden>
-                            <p id="settings-live-summary" class="settings-live-summary">海林市 · 尚未取得天气资料</p>
-                            <p id="settings-live-state" role="status" aria-live="polite">实时资料暂不可用，当前按预设天气显示。</p>
-                            <p id="settings-live-times" hidden></p>
-                            <div class="settings-live-actions">
-                                <p class="settings-live-source">模型天气，非校园现场实测。<br>数据：<a id="settings-live-source" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>
-                                <button id="settings-live-refresh" type="button" aria-describedby="settings-live-state" disabled>刷新天气</button>
+                    <header class="settings-head"><h2 id="settings-title">游戏设置 <small>3.2 正式版</small></h2><img id="settings-brand" alt="新海高人" width="112" height="76"></header>
+                    <div class="settings-tabs" role="tablist" aria-label="设置分类">
+                        <button type="button" id="tab-character" role="tab" aria-controls="page-character" aria-selected="true" tabindex="0">角色与玩法</button>
+                        <button type="button" id="tab-world" role="tab" aria-controls="page-world" aria-selected="false" tabindex="-1">时间与天气</button>
+                        <button type="button" id="tab-display" role="tab" aria-controls="page-display" aria-selected="false" tabindex="-1">画面与操作</button>
+                        <button type="button" id="tab-room" role="tab" aria-controls="page-room" aria-selected="false" tabindex="-1">联机与其他</button>
+                    </div>
+                    <section class="settings-subpage" id="page-character" role="tabpanel" aria-labelledby="tab-character">
+                        <section class="settings-profile" aria-label="我的角色">
+                            <canvas id="profile-preview" width="240" height="280" role="img" aria-label="校服角色正面预览"></canvas>
+                            <div class="profile-fields">
+                                <label class="profile-nickname" for="settings-nickname">
+                                    <span>角色昵称 <small id="nickname-limit">最多 12 个字</small></span>
+                                    <input type="text" id="settings-nickname" dir="auto" autocomplete="off" enterkeyhint="done" spellcheck="false" aria-describedby="nickname-limit">
+                                </label>
+                                <fieldset class="profile-colors">
+                                    <legend>校徽颜色</legend>
+                                    <div class="settings-options">
+                                        <label><input type="radio" name="badge-color" value="red"><span>红</span></label>
+                                        <label><input type="radio" name="badge-color" value="green"><span>绿</span></label>
+                                        <label><input type="radio" name="badge-color" value="blue" checked><span>蓝</span></label>
+                                    </div>
+                                </fieldset>
                             </div>
                         </section>
+                        <section class="settings-game-mode" aria-label="游戏模式">
+                            <label class="settings-frame"><span>游戏模式</span>
+                                <select id="settings-game-mode" aria-describedby="settings-game-mode-status">
+                                    <option value="normal" selected>正常</option>
+                                    <option value="infinite">无限</option>
+                                    <option value="spectator">旁观</option>
+                                </select>
+                            </label>
+                            <p id="settings-game-mode-status" role="status" aria-live="polite">按现有物资游玩校园。</p>
+                        </section>
                     </section>
-                    <div class="settings-sensitivity">
-                        <label for="settings-look-sensitivity">镜头灵敏度</label>
-                        <span id="settings-sensitivity-value" aria-hidden="true">100%</span>
-                        <input id="settings-look-sensitivity" type="range" min="50" max="200" step="5" value="100" aria-valuetext="100%">
-                    </div>
-                    <div class="settings-sensitivity settings-sound">
-                        <label for="settings-firework-volume">烟火音量</label>
-                        <span id="settings-firework-volume-value" aria-hidden="true">35%</span>
-                        <input id="settings-firework-volume" type="range" min="0" max="100" step="1" value="35" aria-valuetext="35%">
-                    </div>
-                    <p id="thermal-note" class="thermal-note" role="status" hidden></p>
-                    <div class="settings-actions">
-                        <button id="settings-reset" type="button">返回起点</button>
-                        <a class="feedback" href="https://v.wjx.cn/vm/PUKctDh.aspx#" rel="noopener noreferrer">内测反馈<span aria-hidden="true">↗</span></a>
-                    </div>
-                    <div class="settings-desktop" id="settings-desktop">
-                        <button id="lock" type="button">锁定鼠标</button>
-                        <p>WASD 移动，Shift 奔跑，空格跳跃，E 开关门。</p>
-                    </div>
+                    <section class="settings-subpage" id="page-world" role="tabpanel" aria-labelledby="tab-world" hidden>
+                        <label class="settings-frame settings-time"><span id="settings-time-label">校园时间</span>
+                            <select id="settings-time" aria-labelledby="settings-time-label">
+                                <option value="real">海林实时时间</option>
+                                <option value="day">白天</option>
+                                <option value="night">夜晚</option>
+                                <option value="cycle">日夜轮换</option>
+                            </select>
+                        </label>
+                        <section class="settings-climate" aria-label="季节与天气">
+                            <label class="settings-frame"><span>校园季节</span>
+                                <select id="settings-season" aria-describedby="settings-climate-status">
+                                    <option value="auto" selected>跟随日期</option>
+                                    <option value="spring">春季</option>
+                                    <option value="summer">夏季</option>
+                                    <option value="autumn">秋季</option>
+                                    <option value="winter">冬季</option>
+                                </select>
+                            </label>
+                            <label class="settings-frame"><span>校园天气</span>
+                                <select id="settings-weather" aria-describedby="settings-climate-status">
+                                    <option value="auto" selected>自动</option>
+                                    <option value="clear">晴天</option>
+                                    <option value="snow">飘雪（冬季）</option>
+                                    <option value="live">海林实时天气</option>
+                                </select>
+                            </label>
+                            <p id="settings-climate-status" role="status" aria-live="polite">自动模式跟随现实日期。</p>
+                            <section class="settings-live-weather" id="settings-live-weather" aria-label="海林实时天气" aria-busy="false" hidden>
+                                <p id="settings-live-summary" class="settings-live-summary">海林市 · 尚未取得天气资料</p>
+                                <p id="settings-live-state" role="status" aria-live="polite">实时资料暂不可用，当前按预设天气显示。</p>
+                                <p id="settings-live-times" hidden></p>
+                                <div class="settings-live-actions">
+                                    <p class="settings-live-source">模型天气，非校园现场实测。<br>数据：<a id="settings-live-source" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>
+                                    <button id="settings-live-refresh" type="button" aria-describedby="settings-live-state" disabled>刷新天气</button>
+                                </div>
+                            </section>
+                        </section>
+                    </section>
+                    <section class="settings-subpage" id="page-display" role="tabpanel" aria-labelledby="tab-display" hidden>
+                        <fieldset class="settings-quality">
+                            <legend>画质</legend>
+                            <div class="settings-options">
+                                <label><input type="radio" name="game-quality" value="clear" checked><span>清晰</span></label>
+                                <label><input type="radio" name="game-quality" value="balanced"><span>均衡</span></label>
+                                <label><input type="radio" name="game-quality" value="power"><span>省电</span></label>
+                            </div>
+                            <div id="settings-render-size" role="status"></div>
+                        </fieldset>
+                        <label class="settings-frame">
+                            <span>帧率上限<small id="settings-movement-fps" hidden></small></span>
+                            <select id="settings-frame-limit">
+                                <option value="auto" selected>自适应（30–60 帧）</option>
+                                <option value="24">24 帧</option>
+                                <option value="30">30 帧</option>
+                                <option value="60">60 帧（更耗电）</option>
+                            </select>
+                        </label>
+                        <div class="settings-sensitivity">
+                            <label for="settings-look-sensitivity">镜头灵敏度</label>
+                            <span id="settings-sensitivity-value" aria-hidden="true">100%</span>
+                            <input id="settings-look-sensitivity" type="range" min="50" max="200" step="5" value="100" aria-valuetext="100%">
+                        </div>
+                        <div class="settings-sensitivity settings-sound">
+                            <label for="settings-firework-volume">烟火音量</label>
+                            <span id="settings-firework-volume-value" aria-hidden="true">35%</span>
+                            <input id="settings-firework-volume" type="range" min="0" max="100" step="1" value="35" aria-valuetext="35%">
+                        </div>
+                        <p id="thermal-note" class="thermal-note" role="status" hidden></p>
+                        <div class="settings-desktop" id="settings-desktop">
+                            <button id="lock" type="button">锁定鼠标</button>
+                            <p>WASD 移动，Shift 奔跑，空格跳跃，E 开关门。</p>
+                        </div>
+                    </section>
+                    <section class="settings-subpage" id="page-room" role="tabpanel" aria-labelledby="tab-room" hidden>
+                        <div class="settings-actions">
+                            <button id="settings-reset" type="button">返回起点</button>
+                            <a class="feedback" href="https://v.wjx.cn/vm/PUKctDh.aspx#" rel="noopener noreferrer">游戏反馈<span aria-hidden="true">↗</span></a>
+                        </div>
+                    </section>
                     <button class="settings-resume" id="settings-resume" type="button">返回游戏</button>
                 </div>
             </div>

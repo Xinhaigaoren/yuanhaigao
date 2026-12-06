@@ -1,6 +1,6 @@
 # 上传 GitHub 与开启 Pages
 
-这是元海高 3.1 的完整仓库目录，包含源码、当前 Blender 模型和 iPhone 主屏幕网页应用。网页已生成，首次发布直接推送即可。
+这是元海高 3.2 正式版的完整仓库目录，包含源码、当前 Blender 模型和 iPhone 主屏幕网页应用。发布网页已生成在 `docs/`。
 
 ## 1. 创建空仓库
 
@@ -10,7 +10,7 @@
 
 ## 2. 推送当前电脑上的目录
 
-当前目录已初始化 Git，默认分支为 `main`，整理内容已提交。在 PowerShell 中执行以下命令，将仓库地址替换成你自己的地址。
+当前目录已初始化 Git，默认分支为 `main`。用 `git status` 核对正式版改动。工作区有待发布的改动时，先执行 `git add -A` 和 `git commit -m "Release YuanHaiGao 3.2"`。然后在 PowerShell 中执行以下命令，将仓库地址替换成你自己的地址。
 
 ```powershell
 Set-Location 'D:\海高\元海高\github-yuanhaigao'
@@ -25,7 +25,7 @@ Git 弹出 GitHub 登录窗口时，使用你在 Edge 中登录的账号完成�
 ```powershell
 git init -b main
 git add .
-git commit -m "Add YuanHaiGao 3.1"
+git commit -m "Add YuanHaiGao 3.2"
 ```
 
 首次提交若提示未设置姓名和邮箱，按 Git 提示设置 `user.name` 和 `user.email` 后重新执行提交。ZIP 版包含工程文件，当前电脑上的仓库还保留本地提交历史。
@@ -37,7 +37,7 @@ git commit -m "Add YuanHaiGao 3.1"
 1. 打开仓库的 Settings → Pages。
 2. 在 Build and deployment 中，将 Source 选为 GitHub Actions。
 3. 打开仓库 Actions，选择 Deploy GitHub Pages。如果首次推送的运行发生在 Pages 开启前，选择 Re-run all jobs，或点 Run workflow，分支选择 main。
-4. 等 Deploy 成功，回到 Settings → Pages，点击 Visit site。这就是发给内测玩家的网址。
+4. 等 Deploy 成功，回到 Settings → Pages，点击 Visit site，即可取得玩家使用的正式版网址。
 
 已配置的工作流会发布 `docs/`。之后向 `main` 推送更新，会再次发布。普通项目仓库网址通常为 `https://你的用户名.github.io/仓库名/`，最终以 Pages 页面显示的地址为准。[GitHub Pages 发布说明](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
 

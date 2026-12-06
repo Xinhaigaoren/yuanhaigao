@@ -10,17 +10,20 @@ import java.util.concurrent.*;
 public final class LanRoomServer implements Closeable {
     public interface Assets { InputStream open(String name) throws IOException; }
     private final Assets assets;
+    private final File snowSave;
     private volatile Runtime running;
 
-    public LanRoomServer(Assets assets) { this.assets = assets; }
+    public LanRoomServer(Assets assets) { this(assets,null); }
+    public LanRoomServer(Assets assets,File snowSave) { this.assets=assets; this.snowSave=snowSave; }
     private static final class Runtime {
         final ServerSocket listener;
-        final RoomState room = new RoomState();
+        final RoomState room;
         final ThreadPoolExecutor requests = pool(8, 96, "campus-request");
+        final ThreadPoolExecutor offSubnetRequests = pool(2, 12, "campus-off-subnet");
         final ThreadPoolExecutor downloads = pool(5, 72, "campus-download");
         final Set<Socket> sockets = Collections.newSetFromMap(new ConcurrentHashMap<Socket,Boolean>());
         final Map<InetAddress,List<InterfaceAddress>> prefixes = new ConcurrentHashMap<>();
-        Runtime(ServerSocket listener) { this.listener=listener; }
+        Runtime(ServerSocket listener,File snowSave) { this.listener=listener; this.room=new RoomState(snowSave); }
     }
     private static ThreadPoolExecutor pool(int size, int queue, String name) {
         ThreadPoolExecutor executor = new ThreadPoolExecutor(size,size,15,TimeUnit.SECONDS,
@@ -35,7 +38,7 @@ public final class LanRoomServer implements Closeable {
             listener.setReuseAddress(true);
             listener.bind(new InetSocketAddress(port),128);
         } catch (IOException | RuntimeException e) { listener.close(); throw e; }
-        Runtime rt = new Runtime(listener);
+        Runtime rt = new Runtime(listener,snowSave);
         running=rt;
         Thread thread=new Thread(() -> accept(rt),"campus-listener");
         thread.setDaemon(true); thread.start();
@@ -50,10 +53,10 @@ public final class LanRoomServer implements Closeable {
                 client=rt.listener.accept();
                 rt.sockets.add(client);
                 if (rt.listener.isClosed()) { finish(rt,client); break; }
-                if (!isLanPeer(rt,client.getLocalAddress(),client.getInetAddress())) { finish(rt,client); continue; }
+                boolean localPeer=isLanPeer(rt,client.getLocalAddress(),client.getInetAddress());
                 client.setSoTimeout(6000); client.setTcpNoDelay(true);
                 final Socket socket=client;
-                rt.requests.execute(() -> serve(rt,socket));
+                (localPeer ? rt.requests : rt.offSubnetRequests).execute(() -> serve(rt,socket,localPeer));
             } catch (IOException | RejectedExecutionException ex) {
                 if (client!=null) finish(rt,client);
             }
@@ -94,8 +97,9 @@ public final class LanRoomServer implements Closeable {
         Runtime rt=running;
         if (rt==null) return;
         running=null;
+        rt.room.close();
         try { rt.listener.close(); } catch (IOException ignored) { }
-        rt.requests.shutdownNow(); rt.downloads.shutdownNow();
+        rt.requests.shutdownNow(); rt.offSubnetRequests.shutdownNow(); rt.downloads.shutdownNow();
         for (Socket s:rt.sockets) finish(rt,s);
     }
     private static RoomState.Fault bad(String message) { return new RoomState.Fault(400,"invalid",message); }
@@ -188,7 +192,7 @@ public final class LanRoomServer implements Closeable {
         }
         return false;
     }
-    private void serve(Runtime rt, Socket socket) {
+    private void serve(Runtime rt, Socket socket, boolean localPeer) {
         boolean transferred=false;
         try {
             InputStream in=new BufferedInputStream(socket.getInputStream(),4096);
@@ -206,6 +210,16 @@ public final class LanRoomServer implements Closeable {
             String host=h.get("host");
             if (!isLocalHost(socket,host)) throw new RoomState.Fault(403,"denied","请使用房主提供的局域网地址");
             String path=request[1].split("\\?",2)[0];
+            if (!localPeer) {
+                String message="设备不在房主允许的局域网网段。请让电脑连接房主手机的热点，在手机上关闭并重开房间，再用新复制的地址加入。";
+                if (path.startsWith("/api/")) throw new RoomState.Fault(403,"denied",message);
+                byte[] body=message.getBytes(StandardCharsets.UTF_8);
+                OutputStream out=socket.getOutputStream();
+                headers(out,403,"Forbidden","text/plain; charset=utf-8",body.length);
+                if (!request[0].equals("HEAD")) out.write(body);
+                out.flush();
+                return;
+            }
             if (path.startsWith("/api/")) {
                 if (!request[0].equals("POST")) throw new RoomState.Fault(405,"invalid","需要 POST");
                 String origin=h.get("origin"), type=h.get("content-type");

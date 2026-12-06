@@ -5,6 +5,7 @@ export const snowballMinRadius = .18;
 export const snowballMaxRadius = .85;
 const gatherPerMetre = .004, moveInterval = 160, heartbeatInterval = 800;
 const playerRadius = .40, contactGap = .08, surfaceTolerance = .055;
+const soloSaveKey = 'yhg.snowballs.v1';
 
 export function grownSnowballRadius(radius, distance) {
     if (!Number.isFinite(radius) || !Number.isFinite(distance)) return snowballMinRadius;
@@ -114,17 +115,34 @@ export function createSnowballPlacement({world, controller, getSnowGround, getBa
 }
 
 function makeGeometry() {
-    const geometry = new THREE.IcosahedronGeometry(1, 2), p = geometry.attributes.position;
+    const geometry = new THREE.IcosahedronGeometry(1, 3), p = geometry.attributes.position;
     const colors = new Float32Array(p.count * 3);
     for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-        const grain = .985 + .012 * Math.sin(x * 29 + y * 17) * Math.cos(z * 31 - x * 7);
+        const grain = .984 + .022 * Math.sin(5*x+4*y)*Math.cos(6*z-3*y) + .011*Math.sin(14*x+9*y-11*z);
         p.setXYZ(i, x * grain, y * grain, z * grain);
-        const shade = .94 + .035 * Math.sin(x * 43 + y * 37 + z * 23);
-        colors[i * 3] = shade * .96; colors[i * 3 + 1] = shade * .985; colors[i * 3 + 2] = shade;
+        const shade = .89 + .05 * Math.sin(9*x+6*y-3*z) + .026 * Math.cos(17*z-11*x+3*y);
+        colors[i * 3] = shade * .94; colors[i * 3 + 1] = shade * .98; colors[i * 3 + 2] = shade;
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.computeVertexNormals(); return geometry;
+    return geometry; // Keep the sphere's continuous normals across its duplicated face vertices.
+}
+
+function contactShadows() {
+    const size=32, pixels=new Uint8Array(size*size*4);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+        const i=(y*size+x)*4, r=Math.hypot((2*x+1)/size-1,(2*y+1)/size-1);
+        pixels[i]=pixels[i+1]=pixels[i+2]=255;
+        pixels[i+3]=Math.round(255*(1-THREE.MathUtils.smoothstep(r,.13,.98))**1.6);
+    }
+    const map=new THREE.DataTexture(pixels,size,size);
+    map.magFilter=map.minFilter=THREE.LinearFilter;map.needsUpdate=true;
+    const mat=new THREE.MeshBasicMaterial({map,color:0x374761,transparent:true,opacity:.42,
+        depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+    const shadow=new THREE.InstancedMesh(new THREE.PlaneGeometry(2.7,2.7).rotateX(-Math.PI/2),mat,snowballCapacity);
+    shadow.name='SnowballContactShadows';shadow.count=0;shadow.frustumCulled=false;
+    shadow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    return shadow;
 }
 
 function cleanBall(ball) {
@@ -134,15 +152,64 @@ function cleanBall(ball) {
 }
 
 export function createSnowballs({scene, controller, world, getClimate, getSnowGround, getHeldItem = () => 'none',
-    getSession = () => ({connected:false}), sendAction = async () => false, onChange = () => {}, wake = () => {}, now = Date.now}) {
-    const geometry = makeGeometry(), material = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.98, metalness:0});
+    getSession = () => ({connected:false}), sendAction = async () => false, onChange = () => {}, wake = () => {}, now = Date.now,
+    storage}) {
+    const geometry = makeGeometry(), material = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.89, metalness:0});
+    material.onBeforeCompile = shader => {
+        shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 packedSnow;')
+            .replace('#include <begin_vertex>', '#include <begin_vertex>\npackedSnow=position;');
+        shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 packedSnow;')
+            .replace('#include <color_fragment>', `#include <color_fragment>
+                float seam=sin(dot(packedSnow,vec3(9.,13.,18.))+2.2*sin(packedSnow.x*6.+packedSnow.z*4.));
+                float grain=sin(dot(packedSnow,vec3(49.,57.,32.)))*sin(dot(packedSnow,vec3(65.,-36.,47.)));
+                float fine=1.-smoothstep(.003,.028,length(fwidth(packedSnow)));
+                diffuseColor.rgb*=1.-0.085*smoothstep(.68,1.,seam)+.044*grain*fine;`);
+    };
     const mesh = new THREE.InstancedMesh(geometry, material, snowballCapacity);
     mesh.name = 'CampusSnowballs'; mesh.count = 0; mesh.frustumCulled = false; mesh.visible = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(mesh);
+    const shadows=contactShadows();scene.add(shadows);
     const solo = new Map(), shared = new Map(), visuals = new Map();
     let online = false, self = 'solo', supported = true, active = false, disposed = false, wanted = false;
     let activeId = '', prediction = null, revision = -1, generation = 0, actionBusy = false, moveBusy = false, drawDirty = true;
     let lastSend = -Infinity, lastRelease = -Infinity, moveDirty = false, animating = false, releaseEndpoint = null;
+    let lastSaved = -Infinity;
+    const unsaved = new Set();
+    try { if (storage===undefined) storage=globalThis.localStorage; } catch { /* Private browsing may disable storage. */ }
+    function savedBalls() {
+        const raw=JSON.parse(storage?.getItem(soloSaveKey)??'[]'), balls=new Map();
+        if (Array.isArray(raw)) for (const item of raw.slice(0,snowballCapacity)) {
+            const b=cleanBall(item);
+            if (!b || !/^solo-[a-z\d-]{1,70}$/i.test(b.id) || Math.abs(b.x)>2048 || Math.abs(b.y)>512 || Math.abs(b.z)>2048) continue;
+            b.holder='';b.owner='solo';balls.set(b.id,b);
+        }
+        return balls;
+    }
+    function restoreSolo() {
+        try {
+            for (const [id,b] of savedBalls()) {
+                if ((!online && id===activeId) || unsaved.has(id)) continue;
+                if (solo.has(id) || solo.size<snowballCapacity) solo.set(id,b);
+            }
+        } catch { /* An unreadable save must not prevent play. */ }
+    }
+    function saveSolo(force=false) {
+        if (!storage || !unsaved.size || (!force && now()-lastSaved<1800)) return;
+        lastSaved=now();
+        try {
+            let saved;
+            try { saved=savedBalls(); } catch { saved=new Map(); }
+            for (const id of unsaved) {
+                const b=solo.get(id);
+                if (b && (saved.has(id) || saved.size<snowballCapacity)) saved.set(id,b);
+            }
+            storage.setItem(soloSaveKey,JSON.stringify([...saved.values()].map(({id,x,y,z,radius})=>({id,x,y,z,radius}))));
+            unsaved.clear();
+        } catch { /* Keep the in-memory collection when storage is unavailable. */ }
+    }
+    function storageChanged(e) { if (e.key===soloSaveKey) { restoreSolo();notify(); } }
+    restoreSolo();
+    globalThis.addEventListener?.('storage',storageChanged);
     const lastPlayer = {x:controller.position.x, y:controller.position.y, z:controller.position.z};
     const records = () => online ? shared : solo;
     const placement = createSnowballPlacement({world, controller, getSnowGround, getBalls:() => records().values()});
@@ -154,6 +221,7 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
         const value = getSession() || {}, nextOnline = value.connected === true;
         const nextSelf = nextOnline ? String(value.id ?? '') : 'solo';
         if (nextOnline !== online || nextSelf !== self) {
+            if (!online && activeId) stop(false);
             generation++; online = nextOnline; self = nextSelf; activeId = ''; prediction = null; wanted = false;
             actionBusy = moveBusy = false; revision = -1; releaseEndpoint = null; shared.clear(); visuals.clear(); copyPlayer(); drawDirty = true;
         }
@@ -162,7 +230,7 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
     }
     function eligible() {
         return active && controller.enabled !== false && controller.grounded === true && !controller.indoor &&
-            !controller.running && controller.state !== 'air' && getHeldItem() === 'none' && supported && winter();
+            (!controller.running || controller.state === 'idle') && controller.state !== 'air' && getHeldItem() === 'none' && supported && winter();
     }
     function ownHeld() { for (const b of shared.values()) if (b.holder === self) return b; return null; }
     function releaseOrphan() {
@@ -179,7 +247,7 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
     function stop(send = true) {
         const was = activeId || wanted;
         if (send && online && prediction) releaseEndpoint = {id:prediction.id, x:prediction.x, y:prediction.y, z:prediction.z, radius:prediction.radius};
-        if (!online && activeId && solo.has(activeId)) solo.get(activeId).holder = '';
+        if (!online && activeId && solo.has(activeId)) { solo.get(activeId).holder = '';saveSolo(true); }
         activeId = ''; prediction = null; wanted = false; copyPlayer();
         if (send) releaseOrphan();
         if (was) notify();
@@ -214,25 +282,31 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
     }
     function spawnPoint() {
         const p = controller.position, distance = playerRadius + snowballMinRadius + contactGap + .04;
-        const x = p.x + Math.sin(controller.yaw || 0) * distance, z = p.z - Math.cos(controller.yaw || 0) * distance;
-        const old = [...records().values()].find(b => b.owner === self);
-        if (old?.holder && old.holder !== self) return null;
-        const point = placement.at(x, z, p.y, snowballMinRadius, old?.id);
+        // At rest, joystick-up and W follow the camera even after the player turns to look around.
+        const yaw = controller.state === 'idle' ? controller.orbitYaw ?? controller.yaw : controller.yaw;
+        const x = p.x + Math.sin(yaw ?? 0) * distance, z = p.z - Math.cos(yaw ?? 0) * distance;
+        const point = placement.at(x, z, p.y, snowballMinRadius);
         if (!point || !controller.hasLineOfSight?.({x:p.x, y:p.y + .55, z:p.z}, {x, y:point.y + .20, z})) return null;
         return point;
     }
     function candidate() {
         if (disposed) return null;
-        session();
+        const room=session();
         if (activeId) return {id:activeId, kind:'snowball-release', action:'放下雪球', name:'直径 ' + (prediction.radius * 2).toFixed(1) + ' 米'};
         if (!eligible() || actionBusy) return null;
         const nearby = nearBall();
         if (nearby) return {id:nearby.id, kind:'snowball', action:'继续滚雪球', name:'直径 ' + (nearby.radius * 2).toFixed(1) + ' 米'};
-        return spawnPoint() ? {id:'snowball-create', kind:'snowball', action:'滚个雪球', name:'积雪地面'} : null;
+        if (!spawnPoint()) return null;
+        if (online && room.multiple===false) {
+            for (const b of shared.values()) if (b.owner===self) return {id:'snowball-old-room',kind:'snowball',blocked:true,
+                action:'房主升级后可再堆一个',name:'靠近原来的雪球可继续滚'};
+        }
+        if (records().size>=snowballCapacity) return {id:'snowball-full',kind:'snowball',blocked:true,action:'操场雪球已满',name:'靠近已有的雪球可继续滚'};
+        return {id:'snowball-create', kind:'snowball', action:'滚个雪球', name:'积雪地面'};
     }
     function interact(id) {
         const target = candidate();
-        if (!target || target.id !== id) return false;
+        if (!target || target.blocked || target.id !== id) return false;
         if (target.kind === 'snowball-release') { stop(); return true; }
         if (id !== 'snowball-create') {
             const b = records().get(id); if (!b) return false;
@@ -243,9 +317,9 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
         const point = spawnPoint(); if (!point) return false;
         wanted = true;
         if (online) return request({kind:'create', ...point});
-        solo.clear();
-        const b = {id:'solo-snowball', owner:self, holder:self, ...point, radius:snowballMinRadius};
-        solo.set(b.id, b); startBall(b); return true;
+        const key=globalThis.crypto?.randomUUID?.()??(now().toString(36)+'-'+Math.random().toString(36).slice(2));
+        const b = {id:'solo-'+key, owner:self, holder:self, ...point, radius:snowballMinRadius};
+        solo.set(b.id, b);unsaved.add(b.id);saveSolo(true);startBall(b);return true;
     }
     function sendMove() {
         if (!online || !activeId || moveBusy || actionBusy) return;
@@ -278,7 +352,7 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
             if (!safe) rollback();
             else {
                 b.x = safe.x; b.y = safe.y; b.z = safe.z; b.radius = radius;
-                if (!online) Object.assign(solo.get(b.id), b);
+                if (!online) { Object.assign(solo.get(b.id), b);unsaved.add(b.id);saveSolo(); }
                 moveDirty = true; drawDirty = true;
             }
         }
@@ -286,7 +360,7 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
     }
     function draw(dt) {
         const showing = supported && winter();
-        mesh.visible = showing; animating = false;
+        mesh.visible = shadows.visible = showing; animating = false;
         if (!showing) return;
         let count = 0, dirty = drawDirty;
         const smoothing = 1 - Math.exp(-Math.max(0, Math.min(.075, dt)) * 18);
@@ -321,12 +395,14 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
             const dx = v.x - oldX, dz = v.z - oldZ, travel = Math.hypot(dx, dz);
             if (travel > .00001) { axis.set(dz / travel, 0, -dx / travel); rotation.setFromAxisAngle(axis, travel / v.radius); v.q.premultiply(rotation); }
             if (travel > .00001 || source.id === activeId || animating) dirty = true;
-            transform.position.set(v.x, v.y + v.radius + .018, v.z); transform.quaternion.copy(v.q); transform.scale.setScalar(v.radius); transform.updateMatrix();
-            mesh.setMatrixAt(count++, transform.matrix);
+            transform.position.set(v.x, v.y + v.radius*.973, v.z); transform.quaternion.copy(v.q); transform.scale.setScalar(v.radius); transform.updateMatrix();
+            mesh.setMatrixAt(count, transform.matrix);
+            transform.position.y=v.y+.012;transform.quaternion.identity();transform.updateMatrix();
+            shadows.setMatrixAt(count++,transform.matrix);
         }
         if (mesh.count !== count) dirty = true;
-        mesh.count = count;
-        if (dirty) mesh.instanceMatrix.needsUpdate = true;
+        mesh.count = shadows.count = count;
+        if (dirty) { mesh.instanceMatrix.needsUpdate = true;shadows.instanceMatrix.needsUpdate = true; }
         drawDirty = false;
     }
     function setRoomState(state) {
@@ -359,6 +435,13 @@ export function createSnowballs({scene, controller, world, getClimate, getSnowGr
         states:() => [...records().values()].map(b => b.id === activeId && prediction ? {...prediction} : {...b}),
         status:() => ({online, supported, count:records().size, rolling:Boolean(activeId), pending:actionBusy,
             active:prediction ? {...prediction} : null, capacity:snowballCapacity, maxRadius:snowballMaxRadius}),
-        dispose() { if (disposed) return; stop(); disposed = true; generation++; scene.remove(mesh); geometry.dispose(); material.dispose(); solo.clear(); shared.clear(); visuals.clear(); },
+        dispose() {
+            if (disposed) return;
+            stop();saveSolo(true);disposed=true;generation++;
+            globalThis.removeEventListener?.('storage',storageChanged);
+            scene.remove(mesh,shadows);mesh.dispose();geometry.dispose();material.dispose();
+            shadows.dispose();shadows.geometry.dispose();shadows.material.map.dispose();shadows.material.dispose();
+            solo.clear();shared.clear();visuals.clear();
+        },
     };
 }

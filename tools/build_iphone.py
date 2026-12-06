@@ -13,7 +13,7 @@ assert '<!-- IPHONE_APP -->' not in text, 'Provide the original standalone relea
 assert 'id="asset-campus"' in text and 'id="asset-student"' in text
 output = args.output
 output.mkdir(parents=True, exist_ok=True)
-for name in ('manifest.webmanifest', 'install.js', 'iphone.css'):
+for name in ('manifest.webmanifest', 'install.js', 'iphone.css', 'README_iPhone.md'):
     shutil.copyfile(root / 'webapp' / name, output / name)
 icons = output / 'icons'
 icons.mkdir(exist_ok=True)
@@ -32,11 +32,11 @@ metadata = '''<!-- IPHONE_APP -->
 text = text.replace('</head>', metadata + '</head>', 1)
 text = text.replace('</body>', '<script src="./install.js" defer></script>\n</body>', 1)
 (output / 'index.html').write_text(text, encoding='utf-8', newline='\n')
+(output / '.nojekyll').touch()
 digest = hashlib.sha256()
 for path in sorted(p for p in output.rglob('*') if p.is_file() and p.name != 'sw.js'):
     digest.update(path.relative_to(output).as_posix().encode())
     digest.update(path.read_bytes())
 worker = (root / 'webapp/sw.js').read_text(encoding='utf-8').replace('__BUILD__', digest.hexdigest()[:16])
 (output / 'sw.js').write_text(worker, encoding='utf-8', newline='\n')
-(output / '.nojekyll').touch()
 print('iPhone web app built', output)

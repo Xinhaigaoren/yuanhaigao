@@ -135,11 +135,12 @@ export function setupTouchControls({mobile}) {
         });
     }
     bindFlightHold(jump, 'up'); bindFlightHold(descend, 'down');
-    run.setAttribute('aria-pressed', String(mobile.run));
-    run.addEventListener('click', () => {
-        mobile.run = !mobile.run;
+    function setRunning(value) {
+        mobile.run = value;
         run.setAttribute('aria-pressed', String(mobile.run));
-    });
+    }
+    setRunning(mobile.run);
+    run.addEventListener('click', () => setRunning(!mobile.run));
     jump.addEventListener('click', () => { if (!spectator) tapJump = true; });
 
     function clear() {
@@ -158,7 +159,7 @@ export function setupTouchControls({mobile}) {
     document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
 
     return {
-        clear,
+        clear, setRunning,
         setSpectator(value) {
             const next = Boolean(value);
             if (next === spectator) return;

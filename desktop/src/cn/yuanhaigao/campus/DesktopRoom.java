@@ -40,7 +40,7 @@ public final class DesktopRoom {
             if (!directory && !name.equals("index.html")) throw new FileNotFoundException(name);
             Path file=directory?web.resolve(name):web;
             return new FileInputStream(file.toFile());
-        });
+        },(directory?web:web.getParent()).resolve("room-snowballs-"+port).toFile());
         int actual=server.start(port);
         java.lang.Runtime.getRuntime().addShutdownHook(new Thread(server::close));
         System.out.println("元海高局域网房间已开启。请保持本窗口运行，Ctrl+C 或关闭窗口可结束房间。");

@@ -3,7 +3,7 @@ import {fireworkItems, fireworkItem, isFireworkBox, isNoveltyFirework, canonical
 import {normalizeLiveWeather, liveWeatherStatus} from './weather-data.js';
 
 const homePort = '18761';
-const initialStatus = '连接同一 Wi-Fi，输入房主提供的地址。';
+const initialStatus = '粘贴房主在「复制地址」里取得的玩家邀请链接。';
 const sameWeb = () => /^https?:$/.test(location.protocol);
 const hostedApp = () => location.origin === 'https://appassets.androidplatform.net' &&
     navigator.userAgent.includes('YuanHaiGaoApp/');
@@ -29,13 +29,15 @@ export function parseRoomAddress(raw, localInterfaceHint = false) {
         throw fault({error:'安卓端请使用房主显示的局域网 IPv4 地址。'});
     const local = h === 'localhost' || /^[a-z][a-z\d-]*$/.test(h) || h.endsWith('.local') ||
         (/^\[/.test(h) && (h === '[::1]' || /^\[(?:f[cd]|fe[89ab])/.test(h))) ||
-        (/^\d+\.\d+\.\d+\.\d+$/.test(h) && (ip[0] === 10 || ip[0] === 127 ||
+        (numeric && (ip[0] === 10 || ip[0] === 127 ||
             (ip[0] === 192 && ip[1] === 168) || (ip[0] === 172 && ip[1] >= 16 && ip[1] <= 31) ||
             (ip[0] === 169 && ip[1] === 254) || (ip[0] === 100 && ip[1] >= 64 && ip[1] < 128)));
-    // Android validates numbered school networks against the device's Wi-Fi/Ethernet
-    // subnet. An interface supplied by the local desktop host is only for display.
-    if (!local && u.origin !== location.origin && !(numeric && (hostedApp() || localInterfaceHint)))
-        throw fault({error:'请输入房主在局域网上的地址。'});
+    // A campus Wi-Fi can issue ordinary unicast IPv4 addresses. A player invitation
+    // opens the room as a top-level page, so its API calls remain on that origin.
+    const numberedInvite = numeric && ip[0] > 0 && ip[0] < 224 && u.protocol === 'http:' &&
+        u.searchParams.get('join') === '1';
+    if (!local && u.origin !== location.origin && !numberedInvite && !(numeric && (hostedApp() || localInterfaceHint)))
+        throw fault({error:'请粘贴房主复制的完整玩家邀请链接，保留端口和 ?join=1。'});
     return u.origin;
 }
 
@@ -130,7 +132,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     }
     function setPhase(value, message) { phase = value; status = message; render(); }
     function clock(value, now) {
-        if (!value || !['day','night','cycle'].includes(value.mode) || !Number.isFinite(value.epoch) || !Number.isFinite(now)) return;
+        if (!value || !['real','day','night','cycle'].includes(value.mode) || !Number.isFinite(value.epoch) || !Number.isFinite(now)) return;
         const key = value.mode + '/' + value.epoch;
         const offset = now - Date.now();
         if (key === clockKey && Math.abs(offset - clockOffset) < 1200) return;
@@ -341,6 +343,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     }
     async function join(create = false, raw = '') {
         if (phase !== 'offline') return false;
+        ui.setDirectLink('');
         const at = ++generation;
         let prepared = false;
         const requestedTime = create ? getTimeMode?.() : null;
@@ -350,7 +353,12 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             if (!create) roomUrl = parseRoomAddress(raw || (!isApp && sameWeb() ? location.origin : ''));
             if (!isApp && (!sameWeb() || roomUrl !== location.origin)) {
                 if (create) throw fault({error:'请在安卓应用或电脑房主程序中创建房间。'});
-                location.assign(roomUrl + '/?join=1'); return false;
+                const playerLink = roomUrl + '/?join=1';
+                ui.setDirectLink(playerLink);
+                setPhase('offline', '正在打开房主的网页。如果页面停在这里，可以点下方链接直接进入。');
+                try { location.assign(playerLink); }
+                catch { setPhase('offline', '浏览器没有打开房间。点下方链接，或把邀请粘贴到浏览器地址栏。'); }
+                return false;
             }
             setPhase('joining', create ? '正在创建房间…' : '正在加入房间…');
             if (isApp) {
@@ -373,7 +381,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             clock(result.time, result.now); schedule(); ui.notify(status);
             acceptClimate(result);
             acceptSnowballs(result);
-            if (hosting && admin && ['night','cycle'].includes(requestedTime)) await say('/time ' + requestedTime);
+            if (hosting && admin && ['real','day','night','cycle'].includes(requestedTime)) await say('/time ' + requestedTime);
             if (admin && climateVersion>=1 && (hosting || result.climate?.revision===0) &&
                 seasons.includes(requestedClimate?.season) && weathers.includes(requestedClimate?.weather) &&
                 (requestedClimate.season!=='auto' || requestedClimate.weather!=='auto')) await setClimate(requestedClimate);
@@ -638,9 +646,10 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         hasClimateSupport:() => connected() && climateVersion>=1,
         hasLiveWeatherSupport:() => connected() && climateVersion>=1 && liveWeatherVersion>=1,
         hasSnowballSupport:() => connected() && snowballsVersion>=1,
+        canParkMultipleSnowballs:() => connected() && snowballsVersion>=2,
         hasGameModeSupport:() => connected() && gameModesVersion>=1,
         getClimate:() => roomClimate ? {...roomClimate,...(roomClimate.live ? {live:{...roomClimate.live}} : {})} : null, setClimate, publishLiveWeather,
-        setTime:mode => ['day','night','cycle'].includes(mode) ? say('/time ' + mode) : Promise.resolve(false),
+        setTime:mode => ['real','day','night','cycle'].includes(mode) ? say('/time ' + mode) : Promise.resolve(false),
         status:() => ({phase,connected:connected(),admin,id,room,peers:peers.length,mode:roomGameMode || 'normal'}),
         start() {
             if (started) return;

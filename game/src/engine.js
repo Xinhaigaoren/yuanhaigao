@@ -8,6 +8,7 @@ import { createRemotePlayers } from './remote-players.js';
 import { createFireworkRenderer } from './firework-renderer.js';
 import { createFireworkAudio } from './firework-audio.js';
 import { prepareSeasonAttributes, createCampusSeasons } from './season-weather.js';
+import { createWeatherTexture } from './weather-texture.js';
 import { isFireworkBox } from './firework-items.js';
 import { createProfilePreview } from './profile-preview.js';
 import { batchCampusColours, createCampusRendering } from './campus-rendering.js';
@@ -225,8 +226,9 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         campus.scene.updateMatrixWorld(true);
     }
     const dayClock = createDayClock();
-    const applyNight = createCampusNight(scene, campus.scene, sky, sun, fill);
-    const seasons = createCampusSeasons({scene, model:campus.scene, camera, renderer,
+    const weatherTexture = createWeatherTexture();
+    const applyNight = createCampusNight(scene, campus.scene, sky, sun, fill, weatherTexture);
+    const seasons = createCampusSeasons({scene, model:campus.scene, camera, renderer, weatherTexture,
         world:environment.world || {}, plan:environment.plan || {}});
     const weatherBaseSky = scene.background.clone(), weatherBaseFog = scene.fog.color.clone();
     let weatherApplied = false;
@@ -382,7 +384,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         getQuality: () => quality,
         setLocalDayMode:dayClock.setLocalDayMode, setRoomDayMode:dayClock.setRoomDayMode,
         clearRoomDayMode:dayClock.clearRoomDayMode, getDayMode:dayClock.getDayMode,
-        getDaylightState:dayClock.getDaylightState, getDayIdleRefreshMs:dayClock.getDayIdleRefreshMs,
+        getDaylightState:dayClock.getDaylightState, getDayIdleRefreshMs:() => interiorProjection ? dayClock.getDayIdleRefreshMs() : 160,
         setQuality,
         setProfile({nickname, color}) {
             nameplate.setName(nickname);
@@ -425,7 +427,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
                 scene.background.copy(weatherBaseSky);
                 scene.fog.color.copy(weatherBaseFog);
             }
-            applyNight(night);
+            applyNight(night, dayClock.skyEpoch());
             weatherBaseSky.copy(scene.background);
             weatherBaseFog.copy(scene.fog.color);
             sky.intensity = (2.23 - .77 * interiorMix) * (1 - .68 * night);
@@ -443,7 +445,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
             }
             scene.fog.near = atmosphere.fogNear;
             scene.fog.far = atmosphere.fogFar;
-            applyNight.setWeather(weatherApplied ? atmosphere.skyMix : 0, atmosphere.skyColor);
+            applyNight.setWeather(weatherApplied ? atmosphere.skyMix : 0, atmosphere.skyColor, atmosphere.epoch, atmosphere.windSpeed, atmosphere.windDirection);
             interiorLight.visible = interiorMix > .006;
             if (interiorLight.visible) {
                 interiorLight.intensity = (2.7 + 5.2 * night) * interiorMix;

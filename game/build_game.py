@@ -42,7 +42,10 @@ def build(esbuild, out, android_assets=None):
     for key, original, mobile in (('asset-campus','campus_raw.glb','campus.glb'),
                                   ('asset-student','Student.glb','student.glb')):
         if android_assets is None:
-            assets.append(binary_tag(key, ROOT / original))
+            source = ROOT / original
+            if not source.is_file():
+                source = ROOT.parent / 'android/app/src/main/assets' / mobile
+            assets.append(binary_tag(key, source))
         else:
             android_assets.mkdir(parents=True, exist_ok=True)
             destination = android_assets / mobile
@@ -58,7 +61,9 @@ def build(esbuild, out, android_assets=None):
     data = json.dumps(config, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
     assets.append(f'<script type="application/json" id="game-data">{data}</script>')
     notice = content(vendor / 'LICENSE').replace('--', '–')
-    assets.append(f'<!--\nThird-party notices\n\n{notice}\n-->')
+    astronomy = content(ROOT / 'vendor/astronomy/LICENSE')
+    star_credit = 'Bright Star Catalogue, 5th Revised Ed. (Hoffleit & Warren, 1991), CDS V/50, J2000 positions and visual magnitudes.'
+    assets.append(f'<!--\nThird-party notices\n\n{notice}\n{astronomy}\n{star_credit}\n-->')
     template = content(ROOT / 'src' / 'index.html')
     styles = '\n'.join(content(ROOT / 'src' / sheet) for sheet in (
         'style.css', 'settings.css', 'map.css', 'touch.css', 'brand.css', 'activities.css', 'lan.css', 'items.css'))

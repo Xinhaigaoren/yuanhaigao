@@ -35,7 +35,7 @@ final class LanBridge {
 
     LanBridge(WebView view, LanRoomServer.Assets assets) {
         this.view = view;
-        this.transport = new LanTransport(assets);
+        this.transport = new LanTransport(assets,new java.io.File(view.getContext().getFilesDir(),"room-snowballs"));
         worker.allowCoreThreadTimeOut(true);
     }
 

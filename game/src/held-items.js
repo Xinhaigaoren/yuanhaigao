@@ -32,9 +32,15 @@ const icons = {
         '" fill="none" stroke="currentColor" stroke-width=".8"/>').join(''),
 };
 
-function inventory(value) {
+function inventory(value, allowVirtual=true) {
+    const mode=allowVirtual && ['normal','infinite','spectator'].includes(value?.mode)?value.mode:'normal';
+    if (mode==='infinite' && value?.infinite===true) {
+        const held=canonicalFireworkItem(value?.held);
+        return {sparkler:true,...Object.fromEntries(boxItems.map(item=>[item,64])),
+            held:held==='sparkler' || isFireworkBox(held)?held:'none',mode,infinite:true};
+    }
     const sparkler = value?.sparkler === true;
-    const result = {sparkler};
+    const result = {sparkler,mode,infinite:false};
     let room = 64;
     for (const item of boxItems) {
         const old = item.startsWith('aerial_sphere') ? value?.[item.replace('aerial_sphere','aerial_ring')] : 0;
@@ -44,7 +50,7 @@ function inventory(value) {
         result[item] = count; room -= count;
     }
     const held = canonicalFireworkItem(value?.held);
-    result.held = value?.held === 'sparkler' && sparkler ? 'sparkler' :
+    result.held = mode==='spectator'?'none':value?.held === 'sparkler' && sparkler ? 'sparkler' :
         isFireworkBox(held) && result[held] ? held : 'none';
     return result;
 }
@@ -56,7 +62,7 @@ function readSolo() {
         [box.x,box.y,box.z,box.litAt].every(Number.isFinite) && box.litAt >= 0 &&
         (!box.shape || box.shape === 'fountain' || box.shape === 'medley' || aerialShapes.includes(box.shape) || noveltyShapes.includes(box.shape)) &&
         (!box.litAt || box.litAt + fireworkDuration(box) > Date.now())).slice(0,maxBoxes) : [];
-    return {inventory:inventory(raw?.inventory), boxes};
+    return {inventory:inventory(raw?.inventory,false), boxes};
 }
 
 function migrateBox(box) {
@@ -66,10 +72,14 @@ function migrateBox(box) {
 
 export function createHeldItems({controller, engine, sendRoomAction, wake, bindTouchButton}) {
     const solo = readSolo();
+    let soloMode='normal';
+    const soloInfinite=inventory({mode:'infinite',infinite:true,held:'none'});
+    const soloSpectator=inventory({mode:'spectator',held:'none'});
     let roomInventory = null, roomBoxes = null, clockOffset = 0;
     const empty = inventory(null);
     const inRoom = () => roomInventory !== null || roomBoxes !== null;
-    const bag = () => inRoom() ? roomInventory || empty : solo.inventory;
+    const bag = () => inRoom() ? roomInventory || empty :
+        soloMode==='infinite'?soloInfinite:soloMode==='spectator'?soloSpectator:solo.inventory;
     const boxes = () => inRoom() ? roomBoxes || [] : solo.boxes;
     const hud = document.getElementById('hud');
     const bar = document.createElement('div');
@@ -135,24 +145,24 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
         const aerials = boxItems.filter(item => fireworkItems[item].shape !== 'fountain' && own[item]);
         if (aerials.includes(own.held)) selectedAerial = own.held;
         else if (!aerials.includes(selectedAerial) && aerials.length) selectedAerial = aerials[0];
-        bar.hidden = !own.sparkler && !boxItems.some(item => own[item]);
+        bar.hidden = own.mode==='spectator' || !own.sparkler && !boxItems.some(item => own[item]);
         for (const [slot, button] of buttons) {
             const item = slot === 'aerial' ? selectedAerial : slot;
             button.hidden = slot === 'aerial' ? !aerials.length : item !== 'none' && !own[item];
             button.disabled = Boolean(busy);
             button.setAttribute('aria-pressed', String(item === own.held));
-            button.setAttribute('aria-label', isFireworkBox(item) ? names[item] + '，余 ' + own[item] + ' 个' : names[item]);
+            button.setAttribute('aria-label', isFireworkBox(item) ? names[item] + (own.infinite?'，无限':'，余 ' + own[item] + ' 个') : names[item]);
             button.title = names[item] + '（' + (slots.indexOf(slot)+1) + '）';
             if (slot === 'aerial') button.firstElementChild.innerHTML = icons[fireworkItems[item].shape];
             const count = button.lastElementChild;
-            count.hidden = !isFireworkBox(item); count.textContent = count.hidden ? '' : String(own[item]);
+            count.hidden = !isFireworkBox(item); count.textContent = count.hidden ? '' : own.infinite?'∞':String(own[item]);
         }
-        const options = aerials.map(item => item + ':' + own[item]).join(',');
+        const options = aerials.map(item => item + ':' + (own.infinite?'∞':own[item])).join(',');
         if (options !== optionKey) {
             optionKey = options;
             const elements = aerials.map(item => {
                 const option = document.createElement('option');
-                option.value = item; option.textContent = names[item] + ' ×' + own[item];
+                option.value = item; option.textContent = names[item] + ' ×' + (own.infinite?'∞':own[item]);
                 return option;
             });
             aerialChoice.replaceChildren(...elements);
@@ -192,6 +202,7 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
     }
     function equip(item) {
         const own = bag();
+        if (own.mode==='spectator') return false;
         if (busy || own.held === item || (item !== 'none' && !own[item])) return false;
         if (inRoom()) return submit({kind:'equip',item});
         own.held = item; persist(); present(); showEquipTip(item); return true;
@@ -234,6 +245,7 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
     }
     function candidate() {
         const own = bag();
+        if (own.mode==='spectator') return null;
         if (own.held === 'sparkler') {
             const b = nearby();
             if (b) {
@@ -244,12 +256,13 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
             }
         }
         if (isFireworkBox(own.held) && spot())
-            return {id:'place-box',kind:'place',name:'剩余 '+own[own.held]+' 个',action:'放置'+names[own.held],busy:Boolean(busy)};
+            return {id:'place-box',kind:'place',name:own.infinite?'无限物资':'剩余 '+own[own.held]+' 个',action:'放置'+names[own.held],busy:Boolean(busy)};
         return null;
     }
     function interact(id) {
         if (busy) return false;
         const own = bag();
+        if (own.mode==='spectator') return false;
         if (id === 'place-box' && isFireworkBox(own.held) && own[own.held] > 0) {
             const ground = spot();
             if (!ground) return false;
@@ -257,7 +270,7 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
             const spec = fireworkItems[own.held];
             solo.boxes = [...solo.boxes, {id:'local-'+Date.now().toString(36)+'-'+(++sequence),
                 ...ground,litAt:0,shape:spec.shape,...(spec.size ? {size:spec.size} : {})}];
-            if (--own[own.held] === 0) own.held = 'none';
+            if (!own.infinite && --own[own.held] === 0) own.held = 'none';
         } else if (own.held === 'sparkler') {
             const b = nearby();
             if (!b || id !== 'ignite-'+b.id) return false;
@@ -275,6 +288,8 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
             quantity<1 || quantity>64 || extra.length || (item==='sparkler' && quantity!==1))
             return {ok:false,notice:'用法：/give @s 烟花棒，/give @s 祝福礼花 1 特大，/give @s 混合礼花 1 超长，或 /give @s 飞天水母 1。年节小烟火使用固定标准规格。'};
         const own = solo.inventory;
+        if (soloMode==='infinite') return {ok:true,notice:'无限模式已拥有全部物品，可直接在物品栏选择。'};
+        if (soloMode==='spectator') return {ok:false,notice:'请先离开旁观模式再领取物品。'};
         if (item === 'sparkler' && own.sparkler) return {ok:true,notice:'你已经有一支永久闪烁的烟花棒。'};
         if (isFireworkBox(item) && boxItems.reduce((sum,box) => sum+own[box],0)+quantity>64)
             return {ok:false,notice:'烟花箱与各类礼花合计最多携带 64 个。'};
@@ -297,7 +312,14 @@ export function createHeldItems({controller, engine, sendRoomAction, wake, bindT
         if (roomBoxes == null) endPending(); else reconcile();
         present();
     }
+    function setGameMode(value) {
+        if (!['normal','infinite','spectator'].includes(value)) return false;
+        // Room inventory metadata is authoritative; never rewrite the solo bag
+        // with a host's mode or with the virtual all-items presentation.
+        if (!inRoom()) soloMode=value;
+        endPending();present();return true;
+    }
     present(false);
-    return {candidate,interact,command,setRoomInventory,setRoomBoxes,update,
+    return {candidate,interact,command,setRoomInventory,setRoomBoxes,setGameMode,update,
         status:() => ({...bag(), room:inRoom(), boxes:boxes().map(b=>({...b}))})};
 }

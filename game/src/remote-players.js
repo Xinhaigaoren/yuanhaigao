@@ -51,7 +51,7 @@ export function createRemotePlayers(scene, camera, shell, sourceMaterial, clips)
     const near = [], selected = new Set(), occupied = [], slots = [];
     const viewPosition = new THREE.Vector3();
     let measure;
-    let poses, cssHeight = 0, visible = 0, labels = 0, moving = false;
+    let poses, cssHeight = 0, visible = 0, labels = 0, moving = false, labelsVisible = true;
     function view() {
         camera.updateMatrixWorld();
         frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
@@ -105,7 +105,7 @@ export function createRemotePlayers(scene, camera, shell, sourceMaterial, clips)
         view();
         for (const peer of players) {
             if (seen.size >= capacity) break;
-            if (peer.id == null || peer.id === selfId || !Number.isFinite(peer.x) ||
+            if (peer.id == null || peer.id === selfId || peer.mode === 'spectator' || !Number.isFinite(peer.x) ||
                 !Number.isFinite(peer.y) || !Number.isFinite(peer.z) || !Number.isFinite(peer.yaw)) continue;
             const color = peer.color === 'red' || peer.color === 'green' ? peer.color : 'blue';
             const state = peer.state || peer.movement || 'idle';
@@ -162,6 +162,11 @@ export function createRemotePlayers(scene, camera, shell, sourceMaterial, clips)
     function layoutLabels(localPosition, localLabel) {
         selected.clear();
         occupied.length = 0;
+        if (!labelsVisible) {
+            for (const slot of slots) slot.label.object.visible = false;
+            labels = 0;
+            return;
+        }
         if (localPosition && localLabel) {
             const anchor = labelAnchor(localPosition);
             occupied.push({...anchor, width:localLabel.material.map.image.width / 3});
@@ -246,6 +251,10 @@ export function createRemotePlayers(scene, camera, shell, sourceMaterial, clips)
         }
     }
     return {sync, update, clear, isMoving:() => moving,
+        setLabelsVisible(value) {
+            labelsVisible = Boolean(value);
+            if (!labelsVisible) { for (const slot of slots) slot.label.object.visible = false; labels = 0; }
+        },
         setViewport(height) {
             cssHeight = height;
             for (const slot of slots) slot.label.setViewport(height, camera);

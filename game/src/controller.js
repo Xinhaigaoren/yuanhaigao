@@ -23,6 +23,8 @@ const DIRECTION_CODES = new Set([
   "ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight",
 ]);
 const MOVEMENT_CODES = new Set([...DIRECTION_CODES, "ShiftLeft", "ShiftRight", "Space"]);
+const FLIGHT_SPEED = 6.0;
+const FLIGHT_FAST_SPEED = 12.0;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -331,17 +333,29 @@ export class PlayerController {
     this.keys = new Set();
     this.listeners = [];
     this.enabled = true;
+    this.gameMode = "normal";
+    this.lastSafePosition = null;
+    this.spectatorReturn = null;
+    this.safeReturnPending = false;
+    this.safeReturnNextCheck = 0;
+    this.safeReturnLastClock = 0;
+    this.safeReturnWorld = "";
+    this.safeReturnFireworks = null;
+    this.safeReturnWaypoints = (world.waypoints ?? []).filter(point => Number.isFinite(point.x) && Number.isFinite(point.z));
+    this.flightMinY = this.groundFallback + .1;
+    this.flightMaxY = this.surfaces.reduce((height, surface) => Number.isFinite(surface.top)
+      ? Math.min(480, Math.max(height, surface.top + 80)) : height, 120);
 
     this._listen(this.window, "keydown", event => {
       if (!this.enabled || isTextEntry(event.target) || event.metaKey || event.ctrlKey || event.altKey
-          || !MOVEMENT_CODES.has(event.code)) return;
+          || !(MOVEMENT_CODES.has(event.code) || (this.gameMode === "spectator" && event.code === "KeyC"))) return;
       // Returning from a menu restores its button for keyboard navigation.
       // Once the player starts walking, the next Space belongs to gameplay.
       if (/^(BUTTON|A)$/.test(event.target?.tagName ?? "")) {
         if (event.code === "Space") return;
         if (DIRECTION_CODES.has(event.code)) this.domElement.focus({preventScroll: true});
       }
-      if (event.code === "Space" && !this.keys.has("Space")) this.jumpBuffer = .15;
+      if (event.code === "Space" && this.gameMode !== "spectator" && !this.keys.has("Space")) this.jumpBuffer = .15;
       this.keys.add(event.code);
       event.preventDefault();
     });
@@ -636,7 +650,133 @@ export class PlayerController {
   }
 
   reset() {
+    if (this.safeReturnPending) {
+      const destination = this._findSafeReturn(this.spawn);
+      if (!destination) return false;
+      this.spectatorReturn = null;
+      this._placeAt(destination);
+      return true;
+    }
     this._placeAt(this.spawn);
+    if (this.gameMode === "spectator") this.spectatorReturn = this._findSafeReturn(this.spawn);
+  }
+
+  setGameMode(value) {
+    if (!["normal", "infinite", "spectator"].includes(value)) return false;
+    if (value === this.gameMode) return !this.safeReturnPending;
+    const wasSpectator = this.gameMode === "spectator";
+    if (value === "spectator") {
+      this.spectatorReturn = this._findSafeReturn(this.lastSafePosition ?? this.spawn);
+      this.gameMode = value;
+      this.safeReturnPending = false;
+      this.clearInput();
+      this.vx = this.vy = this.vz = this.speed = 0;
+      this.running = this.grounded = false;
+      this.supportedHeight = null;
+      this.position.y = clamp(this.position.y, this.flightMinY, this.flightMaxY);
+      this.state = "air";
+      this._updateCamera(0, true);
+    } else {
+      this.gameMode = value;
+      if (wasSpectator) {
+        const destination = this._findSafeReturn(this.spectatorReturn ?? this.spawn);
+        if (!destination) {
+          // Match the authoritative mode immediately, but never resume flight
+          // or insert the player inside a completely sealed test world.
+          this.safeReturnPending = true;
+          this.safeReturnLastClock = performance.now();
+          this.safeReturnNextCheck = this.safeReturnLastClock + 1000;
+          this.safeReturnWorld = this._returnWorldSignature();
+          this.safeReturnFireworks = this.fireworkObstacles;
+          this.clearInput();
+          this.vx = this.vy = this.vz = this.speed = 0;
+          this.running = this.grounded = false;
+          this.state = "idle";
+          return false;
+        }
+        this.spectatorReturn = null;
+        this.safeReturnPending = false;
+        this._placeAt(destination);
+      } else this.clearInput();
+    }
+    return true;
+  }
+
+  _rememberSafePosition() {
+    if (this.gameMode === "spectator" || !this.grounded) return;
+    const saved = this.lastSafePosition ?? (this.lastSafePosition = {});
+    saved.x = this.position.x; saved.y = this.position.y; saved.z = this.position.z;
+    saved.yaw = this.cameraYaw; saved.pitch = this.pitch; saved.distance = this.distance;
+  }
+
+  _returnWorldSignature() {
+    return Array.from(this.disabledObstacles).join("|") + ";" + this.dynamicPlayerObstacles.map(obstacle =>
+      obstacle.id + ":" + obstacle.minY + ":" + obstacle.maxY + ":" + obstacle.polygon.flat().join(",")).join(";");
+  }
+
+  _findSafeReturn(preferred, broad = true) {
+    // Recheck the remembered place: another player may have closed a door or
+    // placed a firework while the observer was flying. Search nearby before
+    // falling back to the normal spawn, never to the current airborne point.
+    const clearAt = (x, z, base, outdoors = false) => {
+      if (!inBounds(x, z, this.bounds, -PLAYER_RADIUS)) return null;
+      const {surface, y} = this._surfaceAt(x, z, outdoors ? Infinity : (base.y ?? this.groundFallback) + STEP_HEIGHT, outdoors);
+      if (!surface || !Number.isFinite(y) || (!outdoors && Math.abs(y - (base.y ?? y)) > SNAP_DOWN + .01)) return null;
+      if (outdoors && this.indoorRegions.some(region => inBounds(x, z, region.bounds) &&
+          exteriorRegionY(region, y) && contains(x, z, region.polygon))) return null;
+      const hit = obstacle => obstacle.enabled !== false && verticalHit(y, obstacle) && overlap(x, z, PLAYER_RADIUS, obstacle);
+      const statics = this.playerObstacles === this.indexedPlayerObstacles ? this.playerIndex(x, z) : this.playerObstacles;
+      for (const obstacle of statics) {
+        if (!this.disabledObstacles.has(obstacle.id) && !this.dynamicIds.has(obstacle.id) && hit(obstacle)) return null;
+      }
+      for (const obstacle of this.dynamicPlayerIndex(x, z)) {
+        if (!this.disabledObstacles.has(obstacle.id) && hit(obstacle)) return null;
+      }
+      // waitForExit only helps an ordinary character walk out of a newly
+      // placed box. It must never make that box a legal teleport destination.
+      for (const obstacle of this.fireworkObstacles.values()) if (hit(obstacle)) return null;
+      return {...base, x, y, z};
+    };
+    for (const base of [preferred, this.spawn]) {
+      for (let ring = 0; ring <= 4; ring++) {
+        const count = ring ? 8 : 1;
+        for (let i = 0; i < count; i++) {
+          const angle = i * Math.PI / 4;
+          const x = base.x + Math.cos(angle) * ring * .9;
+          const z = base.z + Math.sin(angle) * ring * .9;
+          const point = clearAt(x, z, base);
+          if (point) return point;
+        }
+      }
+    }
+    // These wider searches run only on a mode transition, not during walking.
+    for (const waypoint of this.safeReturnWaypoints) {
+      const point = clearAt(waypoint.x, waypoint.z, preferred, true);
+      if (point) return point;
+    }
+    if (!broad) return null;
+    for (const surface of this.surfaces) {
+      if (surface.layered || surface.grade) continue;
+      let x = 0, z = 0;
+      for (const vertex of surface.polygon) { x += vertex[0]; z += vertex[1]; }
+      x /= surface.polygon.length; z /= surface.polygon.length;
+      let point = clearAt(x, z, preferred, true);
+      if (point) return point;
+      for (const vertex of surface.polygon) {
+        point = clearAt(vertex[0] * .97 + x * .03, vertex[1] * .97 + z * .03, preferred, true);
+        if (point) return point;
+      }
+    }
+    // A deterministic half-metre sweep also finds clear pockets when a broad
+    // dynamic closure covers both the saved place and every normal waypoint.
+    if (![this.bounds.minX, this.bounds.maxX, this.bounds.minZ, this.bounds.maxZ].every(Number.isFinite)) return null;
+    for (let z = this.bounds.minZ + PLAYER_RADIUS + .01; z <= this.bounds.maxZ - PLAYER_RADIUS; z += .5) {
+      for (let x = this.bounds.minX + PLAYER_RADIUS + .01; x <= this.bounds.maxX - PLAYER_RADIUS; x += .5) {
+        const point = clearAt(x, z, preferred, true);
+        if (point) return point;
+      }
+    }
+    return null;
   }
 
   teleportTo(destination) {
@@ -647,11 +787,18 @@ export class PlayerController {
     for (const obstacle of this._playerCandidates(x, z)) {
       if (verticalHit(y, obstacle) && overlap(x, z, PLAYER_RADIUS, obstacle)) return false;
     }
+    if (this.safeReturnPending || this.gameMode === "spectator") {
+      for (const obstacle of this.fireworkObstacles.values()) {
+        if (verticalHit(y, obstacle) && overlap(x, z, PLAYER_RADIUS, obstacle)) return false;
+      }
+    }
     this._placeAt({ x, y, z, yaw });
+    if (this.gameMode === "spectator") this.spectatorReturn = this._findSafeReturn({x, y, z, yaw});
     return true;
   }
 
   _placeAt(destination) {
+    this.safeReturnPending = false;
     this.clearInput();
     const x = destination.x ?? 0;
     const z = destination.z ?? 0;
@@ -676,7 +823,9 @@ export class PlayerController {
     this.grounded = this.position.y <= floor + .02;
     this.coyoteTime = this.grounded ? .10 : 0;
     this.state = this.grounded ? "idle" : "air";
+    if (this.gameMode === "spectator") { this.grounded = false; this.state = "idle"; }
     this.cameraTarget.set(x, this.position.y + CAMERA_HEIGHT, z);
+    this._rememberSafePosition();
     this._updateCamera(0, true);
   }
 
@@ -876,6 +1025,7 @@ export class PlayerController {
   }
 
   _updateCamera(dt, immediate = false) {
+    if (this.gameMode === "spectator") { this._updateSpectatorCamera(dt, immediate); return; }
     this._refreshIndoor();
     const indoor = this.insideBuilding;
     const turn = immediate ? 1 : 1 - Math.exp(-23 * dt);
@@ -917,7 +1067,23 @@ export class PlayerController {
 
   update(delta) {
     const dt = clamp(delta || 0, 0, .075);
+    if (this.safeReturnPending) {
+      this.clearInput();
+      const clock = performance.now();
+      if (clock >= this.safeReturnNextCheck || clock < this.safeReturnLastClock) {
+        this.safeReturnNextCheck = clock + 1000;
+        const signature = this._returnWorldSignature();
+        const broad = signature !== this.safeReturnWorld || this.safeReturnFireworks !== this.fireworkObstacles;
+        this.safeReturnWorld = signature; this.safeReturnFireworks = this.fireworkObstacles;
+        const destination = this._findSafeReturn(this.spectatorReturn ?? this.spawn, broad);
+        if (destination) { this.spectatorReturn = null; this._placeAt(destination); }
+      }
+      this.safeReturnLastClock = clock;
+      if (dt > 0) this._updateCamera(dt);
+      return;
+    }
     if (dt <= 0) return;
+    if (this.gameMode === "spectator") { this._updateSpectator(dt); return; }
     const mobile = this.enabled ? this.getMobileInput() : null;
     const held = (...codes) => this.enabled && codes.some(code => this.keys.has(code));
     const right = Number(held("KeyD", "ArrowRight")) - Number(held("KeyA", "ArrowLeft"));
@@ -945,6 +1111,44 @@ export class PlayerController {
     }
     this.state = this.grounded ? (this.speed > .11 ? (this.running ? "run" : "walk") : "idle") : "air";
     this._updateCamera(dt);
+    this._rememberSafePosition();
+  }
+
+  _updateSpectatorCamera(dt, immediate = false) {
+    this._refreshIndoor();
+    const turn = immediate ? 1 : 1 - Math.exp(-23 * dt);
+    this.orbitYaw += shortestAngle(this.orbitYaw, this.cameraYaw) * turn;
+    this.orbitPitch += (this.pitch - this.orbitPitch) * turn;
+    const {x, y, z} = this.position;
+    const eye = y + CAMERA_HEIGHT, horizontal = Math.cos(this.orbitPitch);
+    this.cameraTarget.set(x, eye, z);
+    this.renderDistance = 0;
+    this.camera.position.set(x, eye, z);
+    this.camera.lookAt(x + Math.sin(this.orbitYaw) * horizontal,
+      eye - Math.sin(this.orbitPitch), z - Math.cos(this.orbitYaw) * horizontal);
+  }
+
+  _updateSpectator(dt) {
+    const mobile = this.enabled ? this.getMobileInput() : null;
+    const held = (...codes) => this.enabled && codes.some(code => this.keys.has(code));
+    const inputX = Number(held("KeyD", "ArrowRight")) - Number(held("KeyA", "ArrowLeft")) + (Number(mobile?.moveX) || 0);
+    const inputY = Number(held("KeyW", "ArrowUp")) - Number(held("KeyS", "ArrowDown")) + (Number(mobile?.moveY) || 0);
+    const vertical = Number(held("Space") || mobile?.jump === true) - Number(held("KeyC") || mobile?.descend === true);
+    const magnitude = Math.max(1, Math.hypot(inputX, inputY, vertical));
+    this.running = held("ShiftLeft", "ShiftRight") || Boolean(mobile?.run);
+    const speed = (this.running ? FLIGHT_FAST_SPEED : FLIGHT_SPEED) / magnitude;
+    const sine = Math.sin(this.orbitYaw), cosine = Math.cos(this.orbitYaw);
+    const x = this.position.x, y = this.position.y, z = this.position.z;
+    this.position.set(
+      clamp(x + (cosine * inputX + sine * inputY) * speed * dt, this.bounds.minX + .1, this.bounds.maxX - .1),
+      clamp(y + vertical * speed * dt, this.flightMinY, this.flightMaxY),
+      clamp(z + (sine * inputX - cosine * inputY) * speed * dt, this.bounds.minZ + .1, this.bounds.maxZ - .1));
+    this.speed = Math.hypot(this.position.x - x, this.position.y - y, this.position.z - z) / dt;
+    this.vx = this.vy = this.vz = 0;
+    this.grounded = false; this.supportedHeight = null;
+    this.jumpBuffer = this.coyoteTime = 0; this.mobileJumpHeld = false;
+    this.state = this.speed > .05 ? "air" : "idle"; this.yaw = this.orbitYaw;
+    this._updateSpectatorCamera(dt);
   }
 
   dispose() {

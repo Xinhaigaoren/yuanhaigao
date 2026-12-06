@@ -238,7 +238,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
     fireworkAudio.setActive(false);
     const gripBone = shell.skeleton.bones.findIndex(bone => bone.name === 'Shell');
     const gripTransform = new THREE.Matrix4();
-    let heldItem = 'none';
+    let heldItem = 'none', sceneUIHidden = false;
     const setBadgeColor = createUniform(student.scene);
     const paintPortrait = createProfilePreview(renderer, student.scene);
     const nameplate = createNameplate('');
@@ -358,6 +358,11 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         stats,
         setHeldItem(item) { heldItem = item === 'sparkler' || isFireworkBox(item) ? item : 'none'; },
         getHeldItem:() => heldItem,
+        setSceneUIHidden(hidden) {
+            sceneUIHidden = Boolean(hidden);
+            nameplate.object.visible = !sceneUIHidden;
+            remotePlayers.setLabelsVisible(!sceneUIHidden);
+        },
         setFireworkBoxes(list, offset = 0) {
             fireworks.setBoxes(list, offset);
             fireworkAudio.setBoxes(list, offset);
@@ -399,7 +404,10 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
             // The smoothed camera target can trail a running player near a wall.
             const shellDistance = Math.hypot(camera.position.x - pos.x,
                 camera.position.y - (pos.y + .48), camera.position.z - pos.z);
-            player.visible = shellDistance > (player.visible ? .65 : .77);
+            const noAvatar = controller.gameMode === 'spectator' || controller.safeReturnPending;
+            player.visible = !noAvatar && shellDistance > (player.visible ? .65 : .77);
+            shadow.visible = !noAvatar;
+            nameplate.object.visible = !sceneUIHidden;
             if (interiorProjection !== indoor) {
                 interiorProjection = indoor;
                 camera.near = indoor ? .035 : .06;
@@ -445,7 +453,8 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
                 gripTransform.copy(bone.matrixWorld).multiply(shell.skeleton.boneInverses[gripBone]).multiply(shell.bindMatrix);
                 fireworks.held(heldItem,gripTransform,'local');
             }
-            remotePlayers.update(player.visible ? player.position : null, nameplate.object, fireworks.held);
+            remotePlayers.update(player.visible && !sceneUIHidden ? player.position : null,
+                sceneUIHidden ? null : nameplate.object, fireworks.held);
             fireworks.finish();
             // Snow uses the remaining point budget; the established firework
             // detail and the player's drawing resolution remain independent.

@@ -94,6 +94,13 @@ html[data-touch="true"] #touch-jump {
     transform: translate(50%, 50%);
 }
 html[data-touch="true"] #touch-jump .action-glyph { width: 34px; height: 34px; }
+html[data-touch="true"] #touch-descend {
+    width: 56px;
+    height: 56px;
+    right: calc(env(safe-area-inset-right, 0px) + var(--thumb-inset) + 72px);
+    bottom: var(--thumb-height);
+    transform: translate(50%, 50%);
+}
 html[data-touch="true"] .hud .door-prompt {
     left: auto;
     right: calc(env(safe-area-inset-right, 0px) + var(--thumb-inset) + 20px);

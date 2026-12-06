@@ -13,6 +13,7 @@ import { createCampusLAN } from './lan-client.js';
 import { createHeldItems } from './held-items.js';
 import { climatePreferences } from './climate-state.js';
 import { createSnowballs } from './snowballs.js';
+import { createCleanScreen } from './clean-screen.js';
 
 const find = id => document.getElementById(id);
 const canvas = find('scene');
@@ -35,6 +36,12 @@ function readFrameLimit() {
 function readClimatePreference() {
     try { return climatePreferences(JSON.parse(localStorage.getItem('yhg.climate') || 'null')); }
     catch { return climatePreferences(null); }
+}
+
+const gameModes = new Set(['normal', 'infinite', 'spectator']);
+function readGameMode() {
+    try { const mode = localStorage.getItem('yhg.gameMode'); return gameModes.has(mode) ? mode : 'normal'; }
+    catch { return 'normal'; }
 }
 
 async function bin(id) {
@@ -126,6 +133,7 @@ async function boot() {
     const engine = await createEngine(canvas, () => campusBuffer, () => studentBuffer, undefined, {world, plan});
     campusBuffer = studentBuffer = null;
     let localClimate = readClimatePreference(), roomClimate = null, climateOffset = 0;
+    let localGameMode = readGameMode(), roomGameMode = 'normal';
     engine.setClimate(localClimate);
     const mobile = {moveX: 0, moveY: 0, run: false, jump: false};
     const touch = setupTouchControls({mobile});
@@ -136,7 +144,7 @@ async function boot() {
     const doorAction = find('door-action');
     const doorName = find('door-name');
     let playing = false, overlay = null, currentDoor = null, currentActivity = null, currentItem = null, currentSnowball = null, interaction = null, currentFloor = null;
-    let snowballs = null;
+    let snowballs = null, cleanScreen = null;
     let nextMapDraw = 0, nextDoorCheck = 0, nextClimateDisplay = 0, renderedFrames = 0;
     let frameLimit = readFrameLimit(), thermalLevel = 0, reportedThermal = null, coolingTimer = 0;
     const activities = createCampusActivities({scene:engine.scene, controller, world, plan,
@@ -174,6 +182,11 @@ async function boot() {
     }
 
     function refreshInteraction() {
+        if (controller.gameMode === 'spectator' || controller.safeReturnPending) {
+            currentDoor = currentActivity = currentItem = currentSnowball = interaction = null;
+            doorPrompt.hidden = true;
+            return;
+        }
         currentActivity = activities.candidate();
         currentDoor = doors.candidate();
         const item = items.candidate();
@@ -220,6 +233,18 @@ async function boot() {
         onRequestClose: () => setOverlay(null), onReset: () => { resetPlayer(); setOverlay(null); },
         getFrameLimit: () => frameLimit,
         onFireworkSoundChange: volume => engine.setFireworkVolume(volume),
+        onGameModeChange:async mode => {
+            if (!gameModes.has(mode)) return false;
+            if (lan.isConnected()) {
+                if (!lan.isHost() || !lan.hasGameModeSupport()) return false;
+                try { return await lan.setGameMode(mode); }
+                finally { refreshGameModeDisplay(); loop.wake(); }
+            }
+            localGameMode = mode;
+            try { localStorage.setItem('yhg.gameMode', mode); } catch { /* Session preference. */ }
+            applyGameModePolicy();
+            return true;
+        },
         onClimateChange: async value => {
             const preference = climatePreferences(value);
             if (lan.isConnected()) {
@@ -254,6 +279,12 @@ async function boot() {
     function tick(now, dt) {
         // Substep the world on slower devices; never catch up time spent in a menu.
         let remaining = dt;
+        // Parked refreshes deliberately use zero simulation time. A pending
+        // safe landing still checks its own wall-clock retry deadline.
+        if (!(dt > 0)) {
+            if (controller.safeReturnPending) controller.update(0);
+            snowballs?.update(0);
+        }
         while (remaining > .00001) {
             const step = Math.min(remaining, .075);
             doors.update(step);
@@ -289,13 +320,16 @@ async function boot() {
             const sky = engine.getDayIdleRefreshMs(), sparks = engine.getFireworkRefreshMs();
             const weather = engine.getWeatherRefreshMs();
             const rolling = snowballs?.refreshMs() || 0;
+            const landing = controller.safeReturnPending ? 1000 : 0;
             let refresh = sky || sparks;
             if (sky && sparks) refresh = Math.min(sky, sparks);
             if (weather > 0) refresh = refresh > 0 ? Math.min(refresh, weather) : weather;
+            if (landing > 0) refresh = refresh > 0 ? Math.min(refresh, landing) : landing;
             return rolling > 0 ? refresh > 0 ? Math.min(refresh, rolling) : rolling : refresh;
         },
         isIdle: () => controller.state === 'idle' && !controller.keys.size &&
-            !mobile.moveX && !mobile.moveY && !doors.isAnimating() && !activities.isAnimating() &&
+            !mobile.moveX && !mobile.moveY && !mobile.jump && !mobile.descend &&
+            !doors.isAnimating() && !activities.isAnimating() &&
             !snowballs?.isAnimating() && !engine.remotePlayersMoving()});
     const items = createHeldItems({controller, world, engine, wake:loop.wake, bindTouchButton:touch.bindButton,
         sendRoomAction: change => lan.sendItemAction(change)});
@@ -303,6 +337,7 @@ async function boot() {
     function placeNewArrival({connected}) {
         settings.refreshTime();
         applyClimatePolicy();
+        applyGameModePolicy();
         if (!connected) return;
         const gate = world.spawn;
         const slot = (Number(lan.status().id) - 1) % 50;
@@ -315,7 +350,11 @@ async function boot() {
         if (controller.teleportTo({x:gate.x + across*c + forward*s, z:gate.z + across*s - forward*c, yaw:gate.yaw})) refreshPosition();
     }
     const lan = createCampusLAN({
-        getProfile:profile.value, getTimeMode:engine.getDayMode,
+        getProfile:profile.value, getTimeMode:engine.getDayMode, getGameMode:() => localGameMode,
+        onGameMode(mode) {
+            roomGameMode = gameModes.has(mode) ? mode : 'normal';
+            applyGameModePolicy();
+        },
         getClimate:() => localClimate,
         onClimate(value, offset = 0) {
             roomClimate = value ? climatePreferences(value) : null;
@@ -359,12 +398,35 @@ async function boot() {
         getSession:() => ({connected:lan.isConnected(), id:lan.status().id, supported:lan.hasSnowballSupport()}),
         sendAction:change => lan.sendSnowballAction(change),
         onChange:() => { nextDoorCheck = 0; loop.wake(); }, wake:loop.wake});
+    cleanScreen = createCleanScreen({canToggle:() => playing && !overlay && controller.enabled,
+        onChange:hidden => { engine.setSceneUIHidden(hidden); loop.wake(); }});
+    const cleanScreenToggle = find('clean-screen-toggle');
+    if (cleanScreenToggle) touch.bindButton(cleanScreenToggle);
+    function refreshGameModeDisplay() {
+        const online = lan.isConnected();
+        settings.setGameModeState({mode:controller.gameMode || 'normal', online,
+            isHost:online && lan.isHost(), supported:!online || lan.hasGameModeSupport()});
+    }
+    function applyGameModePolicy() {
+        const online = lan.isConnected();
+        const mode = online ? lan.hasGameModeSupport() ? roomGameMode : 'normal' : localGameMode;
+        items.setGameMode(localGameMode);
+        if (controller.gameMode !== mode) {
+            snowballs?.reset();
+            controller.setGameMode(mode);
+            refreshPosition();
+        }
+        touch.setSpectator(mode === 'spectator');
+        refreshGameModeDisplay();
+        loop.wake();
+    }
     function refreshClimateDisplay() {
         const state = engine.getClimateState();
         const online = lan.isConnected();
         settings.setClimateState({...state, ...(state.preference || {}), online,
             isHost:online && lan.isHost(), supported:!online || lan.hasClimateSupport()});
         map.setSeason(state.resolvedSeason);
+        refreshGameModeDisplay();
     }
     function applyClimatePolicy() {
         const online = lan.isConnected();
@@ -376,6 +438,7 @@ async function boot() {
         refreshClimateDisplay();
     }
     applyClimatePolicy();
+    applyGameModePolicy();
     function syncActivity() {
         const active = playing && !overlay && isForeground() && canRender();
         engine.setEffectsActive(active);
@@ -384,6 +447,7 @@ async function boot() {
         touch.suspend(!active);
         controller.clearInput();
         if (!active) {
+            cleanScreen?.restore();
             pacing.pause();
             controller.exitPointerLock();
         }
@@ -438,7 +502,7 @@ async function boot() {
     };
     window.yhgActive = value => { window.yhgAppActive = Boolean(value); syncActivity(); };
     document.addEventListener('visibilitychange', syncActivity);
-    window.addEventListener('pagehide', () => { loop.setActive(false); engine.setEffectsActive(false); snowballs?.setActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
+    window.addEventListener('pagehide', () => { cleanScreen?.restore(); loop.setActive(false); engine.setEffectsActive(false); snowballs?.setActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
     window.addEventListener('pageshow', syncActivity);
     for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup']) {
         document.addEventListener(type, loop.wake, {capture:true, passive:true});
@@ -453,7 +517,7 @@ async function boot() {
         if (controller.enabled) controller.requestPointerLock();
     });
     function useInteraction() {
-        if (!controller.enabled) return false;
+        if (!controller.enabled || controller.gameMode === 'spectator' || controller.safeReturnPending) return false;
         refreshInteraction();
         if (doorPrompt.hidden || doorPrompt.disabled) return false;
         if (currentSnowball) snowballs.interact(currentSnowball.id);
@@ -503,6 +567,7 @@ async function boot() {
     lan.start();
     window.campusStatus = () => ({
         playing, overlay, frameLimit, movementFps:pacing.fps(), effectiveFrameLimit: effectiveLimit(), thermalLevel, renderedFrames,
+        gameMode:controller.gameMode, safeReturnPending:Boolean(controller.safeReturnPending), uiHidden:cleanScreen?.isHidden(),
         quality: engine.getQuality(), effectiveQuality: engine.stats.effectiveQuality, renderResolution: engine.stats.renderResolution,
         position: {x:controller.position.x, y:controller.position.y, z:controller.position.z},
         yaw:controller.yaw, cameraYaw:controller.cameraYaw, zoom:engine.camera.zoom,

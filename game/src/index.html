@@ -14,6 +14,9 @@
             <button class="settings-toggle" id="settings-toggle" type="button" aria-label="游戏设置" title="游戏设置" aria-haspopup="dialog" aria-controls="settings-panel" aria-expanded="false">
                 <span aria-hidden="true">⚙︎</span>
             </button>
+            <button class="clean-screen-toggle" id="clean-screen-toggle" type="button" aria-label="隐藏界面：双指轻点或按 H 恢复" title="隐藏界面（H）" aria-pressed="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" focusable="false"><path d="M2.2 12s3.4-6.3 9.8-6.3 9.8 6.3 9.8 6.3-3.4 6.3-9.8 6.3S2.2 12 2.2 12Z"/><circle cx="12" cy="12" r="2.6"/><path d="m4 3 16 18"/></svg>
+            </button>
             <button class="campus-mini" id="campus-map-open" type="button" aria-label="展开校园地图与传送点" aria-controls="campus-map-overlay" aria-haspopup="dialog" aria-expanded="false">
                 <canvas id="campus-mini-canvas" aria-hidden="true"></canvas>
                 <span class="campus-mini-caption"><span id="place">校园</span><svg class="campus-mini-expand" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4"/></svg></span>
@@ -75,6 +78,16 @@
                                 </div>
                             </fieldset>
                         </div>
+                    </section>
+                    <section class="settings-game-mode" aria-label="游戏模式">
+                        <label class="settings-frame"><span>游戏模式</span>
+                            <select id="settings-game-mode" aria-describedby="settings-game-mode-status">
+                                <option value="normal" selected>正常</option>
+                                <option value="infinite">无限</option>
+                                <option value="spectator">旁观</option>
+                            </select>
+                        </label>
+                        <p id="settings-game-mode-status" role="status" aria-live="polite">按现有物资游玩校园。</p>
                     </section>
                     <fieldset class="settings-quality">
                         <legend>画质</legend>

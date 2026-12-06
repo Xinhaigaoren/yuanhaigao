@@ -94,7 +94,7 @@ function remember(storage, key, value) {
     } catch { /* The current game still works without storage. */ }
 }
 
-export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel, onWake, onRole, onWorld, getTimeMode, getClimate, onClimate, onSnowballs, onInventory, onSoloCommand}) {
+export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel, onWake, onRole, onWorld, getTimeMode, getClimate, onClimate, onSnowballs, getGameMode, onGameMode, onInventory, onSoloCommand}) {
     const io = transport(), isApp = hostedApp();
     let phase = 'offline', status = initialStatus, roomUrl = '', id = null, admin = false, room = '', token = '';
     let hosting = false, clockKey = '', clockOffset = 0, worldRevision = null, playersVersion = null, latest = 0, generation = 0;
@@ -103,6 +103,8 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     let inventoryVersion = -1, inventory = null, itemsSupported = false, itemsVersion = 0, nextItemRequest = 0;
     let climateVersion = 0, climateRevision = -1, roomClimate = null, climateOffset = 0;
     let snowballsVersion = 0, snowballsRevision = -1, snowballFlight = null, snowballRelease = null;
+    let gameModesVersion = 0, gameModeRevision = -1, roomGameMode = null;
+    const gameModes=['normal','infinite','spectator'];
     const seasons = ['auto','spring','summer','autumn','winter'], weathers = ['auto','clear','snow'];
     const upgradeNotice = '这个房间需要更新到 2.2 才能领用烟花道具。';
     const aerialUpgradeNotice = '升空礼花需要房主更新到 2.3，当前房间仍可使用烟花棒和烟花箱。';
@@ -169,6 +171,15 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         snowballsRevision=state.revision;
         onSnowballs?.({revision:snowballsRevision,balls});onWake?.();
     }
+    function acceptGameMode(reply) {
+        if (Number.isSafeInteger(reply.gameModesVersion) && reply.gameModesVersion>gameModesVersion)
+            gameModesVersion=reply.gameModesVersion;
+        const value=reply.gameMode;
+        if (gameModesVersion<1 || !value || !gameModes.includes(value.mode) ||
+            !Number.isSafeInteger(value.revision) || value.revision<0 || value.revision<=gameModeRevision) return;
+        gameModeRevision=value.revision;roomGameMode=value.mode;
+        onGameMode?.(roomGameMode);onWake?.();
+    }
     function reset() {
         clearTimeout(timer); timer = 0; syncing = false;
         token = ''; id = null; admin = false; room = ''; roomUrl = ''; hosting = false; failures = 0;
@@ -176,9 +187,10 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         inventoryVersion = -1; inventory = null; itemsSupported = false; itemsVersion = 0; queuedWorld = Promise.resolve();
         climateVersion=0;climateRevision=-1;roomClimate=null;climateOffset=0;
         snowballsVersion=0;snowballsRevision=-1;snowballFlight=null;snowballRelease=null;
+        gameModesVersion=0;gameModeRevision=-1;roomGameMode=null;
         legacyEquipment.clear();
         onInventory?.(null);
-        onPeers?.([]); onClock?.(null); onClimate?.(null,0); onSnowballs?.(null); onWorld?.(null); onRole?.({connected:false, admin:false});
+        onPeers?.([]); onClock?.(null); onClimate?.(null,0); onSnowballs?.(null); onWorld?.(null); onGameMode?.(null); onRole?.({connected:false, admin:false});
         onWake?.();
     }
     function schedule(ms = 0) {
@@ -195,7 +207,8 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         const previous = inventory;
         legacyEquipment.clear();
         const held = canonicalFireworkItem(inv.held);
-        inventory = {sparkler:inv.sparkler === true,
+        const mode=gameModesVersion>=1 && gameModes.includes(inv.mode)?inv.mode:'normal';
+        inventory = {sparkler:inv.sparkler === true,mode,infinite:mode==='infinite' && inv.infinite===true,
             held:held === 'sparkler' || isFireworkBox(held) ? held : 'none'};
         for (const item of Object.keys(fireworkItems)) {
             const current = Number.isInteger(inv[item]) ? Math.max(0,Math.min(64,inv[item])) : 0;
@@ -217,6 +230,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         onWake?.();
     }
     function enterInventory(reply) {
+        acceptGameMode(reply);
         nextItemRequest = 0; inventoryVersion = -1; inventory = null; queuedWorld = Promise.resolve();
         itemsSupported = !!reply.inventory && Number.isSafeInteger(reply.inventoryVersion);
         itemsVersion = Number.isSafeInteger(reply.itemsVersion) ? reply.itemsVersion : itemsSupported ? 1 : 0;
@@ -229,12 +243,12 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         const next = players.filter(p => String(p.id) !== id).map(p => {
             const held = canonicalFireworkItem(p.held);
             return {id:String(p.id), nickname:p.nickname, color:p.color, x:p.x, y:p.y, z:p.z,
-                yaw:p.yaw, state:p.movement, admin:!!p.admin, held:held === 'sparkler' || isFireworkBox(held) ? held : 'none'};
+                yaw:p.yaw, state:p.movement, mode:gameModes.includes(p.mode)?p.mode:'normal',admin:!!p.admin, held:held === 'sparkler' || isFireworkBox(held) ? held : 'none'};
         });
         const changed = next.length !== peers.length || next.some((p,i) => {
             const old = peers[i];
             return p.id !== old.id || p.nickname !== old.nickname || p.color !== old.color || p.x !== old.x ||
-                p.y !== old.y || p.z !== old.z || p.yaw !== old.yaw || p.state !== old.state || p.held !== old.held;
+                p.y !== old.y || p.z !== old.z || p.yaw !== old.yaw || p.state !== old.state || p.held !== old.held || p.mode!==old.mode;
         });
         if (changed) { peers = next; onPeers?.(peers); onWake?.(); }
     }
@@ -256,7 +270,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             if (generation !== at) return;
             if (phase === 'retry') setPhase('joined', '已恢复房间连接。');
             failures = 0; lastContact = Date.now();
-            acceptInventory(snap, true);
+            acceptGameMode(snap);acceptInventory(snap, true);
             if (Array.isArray(snap.players)) {
                 updatePlayers(snap.players);
                 playersVersion = snap.playersVersion ?? null;
@@ -280,17 +294,21 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             if ((e.code === 'gone' || e.code === 'expired') && admin && (hosting || hostKey) &&
                 Date.now() - lastContact > 60000) {
                 try {
+                    const priorGameMode=roomGameMode;
                     const result = await io.request('join', isApp ? getProfile() : {...getProfile(),hostKey});
                     if (generation !== at) return;
                     id = String(result.id); token = result.token; admin = result.admin === true;
                     latest = 0; playersVersion = worldRevision = null; rosterKey = ''; clockKey = '';
                     lastContact = Date.now(); failures = 0; delay = 0;
+                    gameModesVersion=0;gameModeRevision=-1;roomGameMode=null;
                     enterInventory(result);
                     snowballsVersion=0;snowballsRevision=-1;snowballFlight=null;snowballRelease=null;
                     setPhase('joined', '已回到房间 · ' + room + ' · 编号 #' + id);
                     clock(result.time, result.now); onRole?.({connected:true,admin});
                     acceptClimate(result);
                     acceptSnowballs(result);
+                    if (admin && gameModesVersion>=1 && gameModes.includes(priorGameMode) && priorGameMode!=='normal')
+                        await setGameMode(priorGameMode);
                 } catch (error) {
                     if (generation !== at) return;
                     if (error.code === 'denied') { await disconnect(error.message, false); return; }
@@ -316,6 +334,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         let prepared = false;
         const requestedTime = create ? getTimeMode?.() : null;
         const requestedClimate = getClimate?.();
+        const requestedGameMode = getGameMode?.();
         try {
             if (!create) roomUrl = parseRoomAddress(raw || (!isApp && sameWeb() ? location.origin : ''));
             if (!isApp && (!sameWeb() || roomUrl !== location.origin)) {
@@ -347,6 +366,8 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             if (admin && climateVersion>=1 && (hosting || result.climate?.revision===0) &&
                 seasons.includes(requestedClimate?.season) && weathers.includes(requestedClimate?.weather) &&
                 (requestedClimate.season!=='auto' || requestedClimate.weather!=='auto')) await setClimate(requestedClimate);
+            if (admin && gameModesVersion>=1 && gameModes.includes(requestedGameMode) && requestedGameMode!=='normal')
+                await setGameMode(requestedGameMode);
             return true;
         } catch (error) {
             if (at !== generation) return false;
@@ -428,6 +449,9 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         if (/^\/(?:season|weather)(?:\s|$)/i.test(text) && climateVersion<1) {
             ui.notify(climateUpgradeNotice);return false;
         }
+        if (/^\/gamemode(?:\s|$)/i.test(text) && gameModesVersion<1) {
+            ui.notify('房主升级到 3.0 后可设置游戏模式。');return false;
+        }
         if (/^\/give(?:\s|$)/i.test(text)) {
             const [, ,alias, ,size] = text.trim().split(/\s+/);
             const item = fireworkItem(alias,size);
@@ -440,6 +464,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         try {
             const result = await io.request('say', {token,text});
             if (generation !== at) return false;
+            acceptGameMode(result);acceptInventory(result);
             acceptClimate(result);
             acceptSnowballs(result);
             if (result.notice) ui.notify(result.notice);
@@ -539,6 +564,22 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         })();
         snowballFlight=request;return request;
     }
+    function setGameMode(mode,target='@s') {
+        if (!connected()) return Promise.resolve(false);
+        if (!admin) {ui.notify('游戏模式由房主设置。');return Promise.resolve(false);}
+        if (gameModesVersion<1) {ui.notify('房主升级到 3.0 后可设置游戏模式。');return Promise.resolve(false);}
+        if (!gameModes.includes(mode) || !/^(?:@s|@p|#?\d{1,12})$/.test(String(target))) return Promise.resolve(false);
+        const at=generation,session=token;
+        const run=async()=>{
+            if (!connected() || generation!==at || session!==token || !admin) return false;
+            try {
+                const reply=await io.request('gamemode',{token:session,mode,target});
+                if (generation!==at || session!==token) return false;
+                acceptGameMode(reply);acceptInventory(reply);acceptSnowballs(reply);schedule();return true;
+            } catch (error) {if(generation===at)ui.notify(error.message);return false;}
+        };
+        queuedWorld=queuedWorld.then(run,run);return queuedWorld;
+    }
     function setForeground(value) {
         if (foreground === !!value) return;
         foreground = !!value;
@@ -558,13 +599,14 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         if (event.key === '/') ui.primeCommand();
     });
     render();
-    return {setOpen:ui.setOpen, disconnect, setForeground, sendWorld, sendItemAction,sendSnowballAction,
+    return {setOpen:ui.setOpen, disconnect, setForeground, sendWorld, sendItemAction,sendSnowballAction,setGameMode,
         isConnected:connected, isHost:() => connected() && admin,
         hasClimateSupport:() => connected() && climateVersion>=1,
         hasSnowballSupport:() => connected() && snowballsVersion>=1,
+        hasGameModeSupport:() => connected() && gameModesVersion>=1,
         getClimate:() => roomClimate ? {...roomClimate} : null, setClimate,
         setTime:mode => ['day','night','cycle'].includes(mode) ? say('/time ' + mode) : Promise.resolve(false),
-        status:() => ({phase,connected:connected(),admin,id,room,peers:peers.length}),
+        status:() => ({phase,connected:connected(),admin,id,room,peers:peers.length,mode:roomGameMode || 'normal'}),
         start() {
             if (started) return;
             started = true;

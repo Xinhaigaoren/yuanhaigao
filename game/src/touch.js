@@ -4,12 +4,22 @@ export function setupTouchControls({mobile}) {
     const thumb = document.getElementById('joystick-thumb');
     const run = document.getElementById('touch-run');
     const jump = document.getElementById('touch-jump');
+    const jumpMarkup = jump.innerHTML, jumpLabel = jump.getAttribute('aria-label');
+    const descend = document.createElement('button');
+    descend.id = 'touch-descend'; descend.type = 'button'; descend.className = 'thumb-button';
+    descend.hidden = true;
+    descend.setAttribute('aria-label', '按住下降');
+    descend.title = '按住下降';
+    const flightGlyph = direction => `<svg class="action-glyph" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path d="${direction === 'up' ? 'M16 26V6m-7 7 7-7 7 7' : 'M16 6v20m-7-7 7 7 7-7'}"/></svg>`;
+    descend.innerHTML = flightGlyph('down');
+    jump.parentElement.append(descend);
     const door = document.getElementById('door-prompt');
     const canvas = document.getElementById('scene');
     const coarsePointer = window.matchMedia('(pointer: coarse), (any-pointer: coarse)');
     let stickPointer = null;
     let tapJump = false;
     let suspended = false;
+    let spectator = false, upPointer = null, downPointer = null;
 
     function syncTouchLayout() {
         const useTouch = coarsePointer.matches || navigator.maxTouchPoints > 0 ||
@@ -110,19 +120,37 @@ export function setupTouchControls({mobile}) {
         return release;
     }
 
-    const releaseButtons = [run, jump, door].map(supportMultipleFingers);
+    const releaseButtons = [run, jump, door, descend].map(supportMultipleFingers);
+    function bindFlightHold(button, direction) {
+        button.addEventListener('pointerdown', event => {
+            if (!spectator || suspended || event.button !== 0 || button.disabled || button.hidden) return;
+            if (direction === 'up' ? upPointer !== null : downPointer !== null) return;
+            event.preventDefault();
+            if (direction === 'up') upPointer = event.pointerId; else downPointer = event.pointerId;
+            button.setPointerCapture(event.pointerId);
+        });
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(type, event => {
+            if (direction === 'up' && event.pointerId === upPointer) upPointer = null;
+            if (direction === 'down' && event.pointerId === downPointer) downPointer = null;
+        });
+    }
+    bindFlightHold(jump, 'up'); bindFlightHold(descend, 'down');
     run.setAttribute('aria-pressed', String(mobile.run));
     run.addEventListener('click', () => {
         mobile.run = !mobile.run;
         run.setAttribute('aria-pressed', String(mobile.run));
     });
-    jump.addEventListener('click', () => { tapJump = true; });
+    jump.addEventListener('click', () => { if (!spectator) tapJump = true; });
 
     function clear() {
         resetStick();
         for (const release of releaseButtons) release();
         tapJump = false;
-        mobile.jump = false;
+        const up = upPointer, down = downPointer;
+        upPointer = downPointer = null;
+        if (up !== null && jump.hasPointerCapture(up)) jump.releasePointerCapture(up);
+        if (down !== null && descend.hasPointerCapture(down)) descend.releasePointerCapture(down);
+        mobile.jump = mobile.descend = false;
     }
     window.addEventListener('blur', clear);
     window.addEventListener('pagehide', clear);
@@ -131,15 +159,29 @@ export function setupTouchControls({mobile}) {
 
     return {
         clear,
+        setSpectator(value) {
+            const next = Boolean(value);
+            if (next === spectator) return;
+            clear(); spectator = next;
+            descend.hidden = !next;
+            jump.innerHTML = next ? flightGlyph('up') : jumpMarkup;
+            jump.setAttribute('aria-label', next ? '按住上升' : jumpLabel);
+        },
         bindButton(button) { releaseButtons.push(supportMultipleFingers(button)); },
         suspend(value) {
             suspended = value;
             clear();
         },
         read() {
+            if (spectator) {
+                mobile.jump = !suspended && upPointer !== null;
+                mobile.descend = !suspended && downPointer !== null;
+                return mobile;
+            }
             // Keep a quick tap until a simulation frame consumes it, even at low frame rates.
             mobile.jump = !mobile.jump && tapJump;
             if (mobile.jump) tapJump = false;
+            mobile.descend = false;
             return mobile;
         }
     };

@@ -39,6 +39,7 @@ final class RoomFireworks {
         int boxes;
         final int[] aerial = new int[AERIAL_ITEMS.length];
         String held=NONE;
+        String gameMode="normal", normalHeld=NONE;
         long version;
         long lastAction;
         double credit=6;
@@ -46,13 +47,15 @@ final class RoomFireworks {
         String fields() {
             StringBuilder out = new StringBuilder("\"inventoryVersion\":").append(version)
                     .append(",\"inventory\":{\"sparkler\":").append(sparkler)
-                    .append(",\"firework_box\":").append(boxes);
+                    .append(",\"firework_box\":").append(boxes)
+                    .append(",\"mode\":").append(RoomState.quote(gameMode)).append(",\"infinite\":").append(infinite());
             for (int i = 0; i < aerial.length; i++) {
                 out.append(',').append(RoomState.quote(AERIAL_ITEMS[i])).append(':').append(aerial[i]);
             }
             return out.append(",\"held\":").append(RoomState.quote(held)).append('}').toString();
         }
         int count(String item) {
+            if (infinite() && isBox(item)) return MAX_BOXES;
             if (BOX.equals(item)) return boxes;
             int index = aerialIndex(item);
             return index < 0 ? 0 : aerial[index];
@@ -65,9 +68,10 @@ final class RoomFireworks {
         boolean grant(String item,int count) throws RoomState.Fault {
             if (STICK.equals(item)) {
                 if (count!=1) throw bad("烟花棒可一直使用，每人一根");
-                if (sparkler) return false;
+                if (infinite() || sparkler) return false;
                 sparkler=true;
             } else if (isBox(item)) {
+                if (infinite() && count>=1 && count<=MAX_BOXES) return false;
                 if (count<1 || count>MAX_BOXES || totalBoxes()+count>MAX_BOXES)
                     throw bad("每人最多携带 64 个烟花箱和礼花箱");
                 if (BOX.equals(item)) boxes+=count;
@@ -76,16 +80,29 @@ final class RoomFireworks {
             version++; return true;
         }
         void equip(String item) throws RoomState.Fault {
-            if (STICK.equals(item) && !sparkler || isBox(item) && count(item)==0) throw bad("尚未获得这件物品");
+            if ("spectator".equals(gameMode)) throw new RoomState.Fault(403,"denied","旁观模式不能使用物品");
+            if (STICK.equals(item) && !sparkler && !infinite() || isBox(item) && count(item)==0) throw bad("尚未获得这件物品");
             if (!NONE.equals(item) && !STICK.equals(item) && !isBox(item)) throw bad("无法装备这件物品");
             if (held.equals(item)) return;
             held=item; version++;
         }
         void consumeBox() {
+            if (infinite()) return;
             if (BOX.equals(held)) boxes--;
             else aerial[aerialIndex(held)]--;
             if (count(held)==0) held=NONE;
             version++;
+        }
+        boolean infinite() { return "infinite".equals(gameMode); }
+        boolean setGameMode(String value) {
+            if (gameMode.equals(value)) return false;
+            if ("normal".equals(gameMode)) normalHeld=held;
+            gameMode=value;
+            if ("spectator".equals(value)) held=NONE;
+            else if ("normal".equals(value)) {
+                held=STICK.equals(normalHeld) && sparkler || isBox(normalHeld) && count(normalHeld)>0 ? normalHeld : NONE;
+            }
+            version++;return true;
         }
     }
 
@@ -232,7 +249,7 @@ final class RoomFireworks {
         bag.consumeBox();
     }
     boolean ignite(Bag bag,double px,double py,double pz,String id,long now) throws RoomState.Fault {
-        if (!STICK.equals(bag.held) || !bag.sparkler) throw bad("先拿起烟花棒，再靠近烟花箱");
+        if (!STICK.equals(bag.held) || !bag.sparkler && !bag.infinite()) throw bad("先拿起烟花棒，再靠近烟花箱");
         Prop prop=placed.get(id);
         if (prop==null) throw bad("这个烟花箱已经不在场上");
         if (distance2(px,pz,prop.x,prop.z)>2.5*2.5 || Math.abs(py-prop.y)>1 ||

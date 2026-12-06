@@ -1,9 +1,10 @@
 const seasons = new Set(['auto', 'spring', 'summer', 'autumn', 'winter']);
 const weatherModes = new Set(['auto', 'clear', 'snow']);
+const gameModes = new Set(['normal', 'infinite', 'spectator']);
 const seasonNames = {spring:'春季', summer:'夏季', autumn:'秋季', winter:'冬季'};
 
 export function createSettings({engine, controller, onRequestOpen, onRequestClose, onReset, getFrameLimit, setFrameLimit, getMovementFps, onQualityChange, getTimeAccess, setTime,
-    onClimateChange = () => false, onFireworkSoundChange = () => {}}) {
+    onClimateChange = () => false, onFireworkSoundChange = () => {}, onGameModeChange = () => false}) {
     const toggle = document.getElementById('settings-toggle');
     const panel = document.getElementById('settings-panel');
     const quality = panel.querySelector('.settings-quality');
@@ -16,6 +17,55 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
     const climateStatus = panel.querySelector('#settings-climate-status');
     const soundVolume = panel.querySelector('#settings-firework-volume');
     const soundValue = panel.querySelector('#settings-firework-volume-value');
+    const gameMode = panel.querySelector('#settings-game-mode');
+    const gameModeStatus = panel.querySelector('#settings-game-mode-status');
+    let gameModeState = {mode:'normal', online:false, isHost:false, supported:true};
+    let gameModeRevision = 0, gameModeBusy = false, gameModeError = '';
+    function refreshGameMode() {
+        gameMode.value = gameModeState.mode;
+        const readonly = gameModeState.online && (!gameModeState.supported || !gameModeState.isHost);
+        gameMode.disabled = readonly || gameModeBusy;
+        let message = gameModeState.mode === 'spectator' ? '自由飞行旁观，不能使用物品或操作校园设施。' :
+            gameModeState.mode === 'infinite' ? '物资无限使用，移动和碰撞规则不变。' : '按现有物资游玩校园。';
+        if (gameModeState.online && !gameModeState.supported) message = '房主更新后才能分配游戏模式。';
+        else if (gameModeState.online && !gameModeState.isHost) message += '你的模式由房主通过指令分配。';
+        else if (gameModeBusy) message = '正在切换模式…';
+        else if (gameModeState.online) message += '这里仅切换你自己的模式。';
+        gameModeStatus.textContent = gameModeError || message;
+    }
+    function setGameModeState(state = {}) {
+        gameModeRevision++;
+        gameModeState = {...gameModeState, ...state, mode:gameModes.has(state.mode) ? state.mode : gameModeState.mode};
+        gameModeError = '';
+        refreshGameMode();
+    }
+    async function changeGameMode() {
+        if (gameMode.disabled) return;
+        const choice = gameMode.value;
+        if (!gameModes.has(choice)) { refreshGameMode(); return; }
+        const previous = gameModeState, revision = gameModeRevision;
+        gameModeState = {...gameModeState, mode:choice};
+        gameModeBusy = true;
+        gameModeError = '';
+        refreshGameMode();
+        try {
+            const accepted = await onGameModeChange(choice);
+            if (accepted === false && revision === gameModeRevision) {
+                gameModeState = previous;
+                gameModeError = '暂时无法切换，请稍后再试。';
+            }
+        } catch {
+            if (revision === gameModeRevision) {
+                gameModeState = previous;
+                gameModeError = '暂时无法切换，请稍后再试。';
+            }
+        } finally {
+            gameModeBusy = false;
+            refreshGameMode();
+        }
+    }
+    gameMode.addEventListener('change', changeGameMode);
+    refreshGameMode();
     let climateState = {season:'auto', weather:'auto', online:false, isHost:false, supported:true};
     let climateRevision = 0, climateBusy = false, climateError = '';
     function refreshClimate() {
@@ -170,6 +220,7 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
         refreshRenderInfo,
         refreshTime,
         setClimateState,
+        setGameModeState,
         getFireworkSoundVolume: () => fireworkVolume,
         setFireworkSoundVolume: value => applyFireworkVolume(value, true),
         setOpen(open) {
@@ -178,6 +229,7 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
                 syncQuality();
                 refreshTime();
                 refreshClimate();
+                refreshGameMode();
                 frameLimit.value = String(getFrameLimit());
                 if (!panel.open) {
                     panel.showModal();

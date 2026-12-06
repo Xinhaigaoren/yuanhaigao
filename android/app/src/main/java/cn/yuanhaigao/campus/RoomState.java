@@ -42,7 +42,7 @@ final class RoomState {
         final RoomFireworks.Bag bag = new RoomFireworks.Bag();
         boolean admin, placed;
         double x, y, z, yaw;
-        long lastSeen, lastPoll, chatRefill, lastWorld, lastSnowAction;
+        long lastSeen, lastPoll, chatRefill, lastWorld, lastSnowAction, modeRevision;
         double chatCredit = 5;
     }
     private static final class Message {
@@ -96,7 +96,7 @@ final class RoomState {
     private static String avatar(Player p) {
         return "{\"id\":"+quote(p.id)+",\"nickname\":"+quote(p.name)+",\"color\":"+quote(p.color)+
             ",\"admin\":"+p.admin+",\"x\":"+p.x+",\"y\":"+p.y+",\"z\":"+p.z+",\"yaw\":"+p.yaw+
-            ",\"movement\":"+quote(p.movement)+",\"held\":"+quote(p.bag.held)+"}";
+            ",\"movement\":"+quote(p.movement)+",\"held\":"+quote(p.bag.held)+",\"mode\":"+quote(p.bag.gameMode)+"}";
     }
     private void push(String kind, Player p, String text) {
         long id = ++seq;
@@ -138,6 +138,30 @@ final class RoomState {
     }
     private String climateJson() {
         return "{\"season\":"+quote(season)+",\"weather\":"+quote(weather)+",\"revision\":"+climateRevision+"}";
+    }
+    private static boolean validGameMode(String value) {
+        return "normal".equals(value) || "infinite".equals(value) || "spectator".equals(value);
+    }
+    private static String gameModeJson(Player p) {
+        return "{\"mode\":"+quote(p.bag.gameMode)+",\"revision\":"+p.modeRevision+"}";
+    }
+    private String gameModeReply(Player p,String notice) {
+        return "{\"ok\":true,\"gameModesVersion\":1,\"gameMode\":"+gameModeJson(p)+","+p.bag.fields()+
+            (notice==null?"":",\"notice\":"+quote(notice))+"}";
+    }
+    private String gameMode(Player p,String mode,String target) throws Fault {
+        if (!p.admin) throw new Fault(403,"denied","游戏模式由房主设置");
+        if (!validGameMode(mode)) throw new Fault(400,"invalid","模式可选 normal、infinite 或 spectator");
+        Player who=target==null || target.isEmpty() || "@s".equals(target) || "@p".equals(target) ? p :
+            byId.get(target.startsWith("#")?target.substring(1):target);
+        if (who==null) throw new Fault(404,"invalid","找不到这位玩家");
+        if (who.bag.setGameMode(mode)) {
+            who.modeRevision++;
+            releaseSnowballs(who.id,elapsed());
+            if (who.placed) { who.avatarJson=avatar(who);playersVersion++; }
+        }
+        return gameModeReply(p,"已设置 "+who.name+"（#"+who.id+"）为"+
+            ("normal".equals(mode)?"正常模式":"infinite".equals(mode)?"无限物资模式":"旁观模式"));
     }
     // The same preset calendar as climate-state.js: Beijing Nov-Feb is winter.
     // Cache until the next month (or a backwards clock jump), not per packet.
@@ -202,6 +226,7 @@ final class RoomState {
         return coordinate(value,bound,1000);
     }
     private void snowPlayerReady(Player p) throws Fault {
+        if ("spectator".equals(p.bag.gameMode)) throw new Fault(403,"denied","旁观模式不能滚雪球");
         if (!snowWinter()) throw new Fault(409,"season","冬季积雪时才能滚雪球");
         if (!p.placed || "air".equals(p.movement) || !"none".equals(p.bag.held))
             throw new Fault(409,"invalid","请先空手站稳再滚雪球");
@@ -321,7 +346,8 @@ final class RoomState {
         return "{\"ok\":true,\"id\":"+quote(p.id)+",\"token\":"+quote(p.token)+",\"admin\":"+admin+
             ",\"room\":"+quote(roomId)+",\"itemsVersion\":6,\"climateVersion\":1,\"now\":"+System.currentTimeMillis()+
             ",\"time\":"+timeJson()+",\"climate\":"+climateJson()+
-            ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+","+p.bag.fields()+"}";
+            ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+
+            ",\"gameModesVersion\":1,\"gameMode\":"+gameModeJson(p)+","+p.bag.fields()+"}";
     }
     private static double coordinate(String value, double bound, int precision) throws Fault {
         try {
@@ -380,6 +406,7 @@ final class RoomState {
         out.append("],\"itemsVersion\":6,\"climateVersion\":1,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
             .append(",\"time\":").append(timeJson()).append(",\"climate\":").append(climateJson());
         out.append(",\"snowballsVersion\":1");
+        out.append(",\"gameModesVersion\":1,\"gameMode\":").append(gameModeJson(p));
         if (counter(q.get("sinceSnowballs"),-1)!=snowballsRevision)
             out.append(",\"snowballs\":").append(snowballsJson());
         if (counter(q.get("sinceWorld"),-1)!=revision) {
@@ -425,6 +452,7 @@ final class RoomState {
         return bag.actions.remember(n,key,result);
     }
     private String world(Player p, Map<String,String> q, long now) throws Fault {
+        if ("spectator".equals(p.bag.gameMode)) throw new Fault(403,"denied","旁观模式不能操作校园物品");
         String kind=q.get("kind");
         if ("equip".equals(kind) || "place".equals(kind) || "ignite".equals(kind)) return itemAction(p,q,now,kind);
         if (p.lastWorld!=0 && now-p.lastWorld<100) throw new Fault(429,"limited","互动过于频繁");
@@ -464,7 +492,7 @@ final class RoomState {
         if (!p.admin) throw new Fault(403,"denied","只有房主可以使用指令");
         String[] parts=text.toLowerCase(Locale.ROOT).split("\\s+");
         if (parts.length==1 && parts[0].equals("/help"))
-            return notice("/give @s|玩家编号 烟花棒|烟花箱|礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/give @s 窜天猴|飞天水母|地面陀螺|七彩转轮|彩珠筒|鞭炮 [数量]　/season auto|spring|summer|autumn|winter　/weather auto|clear|snow　/time day|night|cycle　/list　/kick 玩家编号　/help");
+            return notice("/give @s|玩家编号 烟花棒|烟花箱|礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/give @s 窜天猴|飞天水母|地面陀螺|七彩转轮|彩珠筒|鞭炮 [数量]　/season auto|spring|summer|autumn|winter　/weather auto|clear|snow　/gamemode normal|infinite|spectator [@s|玩家编号]　/time day|night|cycle　/list　/kick 玩家编号　/help");
         if (parts[0].equals("/give")) {
             if (parts.length<3 || parts.length>5) throw RoomFireworks.bad("用法：/give @s 或玩家编号 烟花棒、烟花箱或礼花 [数量] [尺寸]");
             String who=parts[1];
@@ -475,7 +503,7 @@ final class RoomState {
             if (parts.length==5) item=RoomFireworks.withSize(item,parts[4]);
             boolean added=target.bag.grant(item,count);
             String what=RoomFireworks.name(item);
-            String message=added ? "已给 "+target.name+"（#"+target.id+"）"+what+" × "+count
+            String message=target.bag.infinite() ? target.name+" 已拥有无限物资，无需额外发放" : added ? "已给 "+target.name+"（#"+target.id+"）"+what+" × "+count
                     : target.name+" 已经拥有可持续闪烁的烟花棒";
             String result="{\"ok\":true,\"notice\":"+quote(message)+","+p.bag.fields()+"}";
             return requestId!=0 ? p.bag.grants.remember(requestId,text,result) : result;
@@ -497,6 +525,8 @@ final class RoomState {
         }
         if (parts.length==2 && parts[0].equals("/season")) return climate(p,parts[1],null);
         if (parts.length==2 && parts[0].equals("/weather")) return climate(p,null,parts[1]);
+        if ((parts.length==2 || parts.length==3) && parts[0].equals("/gamemode"))
+            return gameMode(p,parts[1],parts.length==3?parts[2]:"@s");
         if (parts.length==2 && parts[0].equals("/kick")) {
             Player other=byId.get(parts[1].startsWith("#") ? parts[1].substring(1) : parts[1]);
             if (other==null) throw new Fault(404,"invalid","找不到该玩家，可输入 /list 查看编号");
@@ -519,6 +549,7 @@ final class RoomState {
             case "world": return world(p,q,now);
             case "climate": return climate(p,q.get("season"),q.get("weather"));
             case "snowball": return snowball(p,q,now);
+            case "gamemode": return gameMode(p,q.get("mode"),q.get("target"));
             case "say": return say(p,q,now);
             case "leave": remove(p,"离开了房间"); return "{\"ok\":true}";
             default: throw new Fault(404,"invalid","房间接口不存在");

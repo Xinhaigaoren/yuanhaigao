@@ -94,7 +94,7 @@ function remember(storage, key, value) {
     } catch { /* The current game still works without storage. */ }
 }
 
-export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel, onWake, onRole, onWorld, getTimeMode, getClimate, onClimate, onInventory, onSoloCommand}) {
+export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel, onWake, onRole, onWorld, getTimeMode, getClimate, onClimate, onSnowballs, onInventory, onSoloCommand}) {
     const io = transport(), isApp = hostedApp();
     let phase = 'offline', status = initialStatus, roomUrl = '', id = null, admin = false, room = '', token = '';
     let hosting = false, clockKey = '', clockOffset = 0, worldRevision = null, playersVersion = null, latest = 0, generation = 0;
@@ -102,6 +102,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     let peers = [], rosterKey = '', queuedWorld = Promise.resolve(), lastPoll = -Infinity;
     let inventoryVersion = -1, inventory = null, itemsSupported = false, itemsVersion = 0, nextItemRequest = 0;
     let climateVersion = 0, climateRevision = -1, roomClimate = null, climateOffset = 0;
+    let snowballsVersion = 0, snowballsRevision = -1, snowballFlight = null, snowballRelease = null;
     const seasons = ['auto','spring','summer','autumn','winter'], weathers = ['auto','clear','snow'];
     const upgradeNotice = '这个房间需要更新到 2.2 才能领用烟花道具。';
     const aerialUpgradeNotice = '升空礼花需要房主更新到 2.3，当前房间仍可使用烟花棒和烟花箱。';
@@ -148,15 +149,36 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         roomClimate={season:value.season,weather:value.weather};
         onClimate?.({...roomClimate},climateOffset);onWake?.();
     }
+    function acceptSnowballs(reply) {
+        if (Number.isSafeInteger(reply.snowballsVersion) && reply.snowballsVersion>snowballsVersion)
+            snowballsVersion=reply.snowballsVersion;
+        const state=reply.snowballs;
+        if (snowballsVersion<1 || !state || !Number.isSafeInteger(state.revision) || state.revision<0 ||
+            state.revision<=snowballsRevision || !Array.isArray(state.balls) || state.balls.length>50) return;
+        const ids=new Set(),balls=[];
+        for (const ball of state.balls) {
+            if (!ball || !/^snow-\d{1,12}$/.test(ball.id) || ids.has(ball.id) ||
+                !/^\d{1,12}$/.test(ball.owner) || !/^(?:\d{1,12})?$/.test(ball.holder) ||
+                ![ball.x,ball.y,ball.z,ball.radius].every(Number.isFinite) ||
+                Math.abs(ball.x)>2048 || Math.abs(ball.z)>2048 || Math.abs(ball.y)>512 ||
+                ball.radius<.18 || ball.radius>.85) return;
+            ids.add(ball.id);
+            balls.push({id:String(ball.id),owner:String(ball.owner),holder:String(ball.holder),
+                x:ball.x,y:ball.y,z:ball.z,radius:ball.radius});
+        }
+        snowballsRevision=state.revision;
+        onSnowballs?.({revision:snowballsRevision,balls});onWake?.();
+    }
     function reset() {
         clearTimeout(timer); timer = 0; syncing = false;
         token = ''; id = null; admin = false; room = ''; roomUrl = ''; hosting = false; failures = 0;
         clockKey = ''; worldRevision = playersVersion = null; latest = 0; peers = []; rosterKey = '';
         inventoryVersion = -1; inventory = null; itemsSupported = false; itemsVersion = 0; queuedWorld = Promise.resolve();
         climateVersion=0;climateRevision=-1;roomClimate=null;climateOffset=0;
+        snowballsVersion=0;snowballsRevision=-1;snowballFlight=null;snowballRelease=null;
         legacyEquipment.clear();
         onInventory?.(null);
-        onPeers?.([]); onClock?.(null); onClimate?.(null,0); onWorld?.(null); onRole?.({connected:false, admin:false});
+        onPeers?.([]); onClock?.(null); onClimate?.(null,0); onSnowballs?.(null); onWorld?.(null); onRole?.({connected:false, admin:false});
         onWake?.();
     }
     function schedule(ms = 0) {
@@ -229,6 +251,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             if (worldRevision !== null) fields.sinceWorld = worldRevision;
             if (playersVersion !== null) fields.sincePlayers = playersVersion;
             if (itemsSupported && inventoryVersion >= 0) fields.sinceInventory = inventoryVersion;
+            if (snowballsVersion>=1 && snowballsRevision>=0) fields.sinceSnowballs=snowballsRevision;
             const snap = await io.request('sync', fields);
             if (generation !== at) return;
             if (phase === 'retry') setPhase('joined', '已恢复房间连接。');
@@ -249,6 +272,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             }
             clock(snap.time, snap.now);
             acceptClimate(snap);
+            acceptSnowballs(snap);
         } catch (e) {
             if (at !== generation) return;
             // A sleeping phone may lose its player lease while still serving the
@@ -262,9 +286,11 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
                     latest = 0; playersVersion = worldRevision = null; rosterKey = ''; clockKey = '';
                     lastContact = Date.now(); failures = 0; delay = 0;
                     enterInventory(result);
+                    snowballsVersion=0;snowballsRevision=-1;snowballFlight=null;snowballRelease=null;
                     setPhase('joined', '已回到房间 · ' + room + ' · 编号 #' + id);
                     clock(result.time, result.now); onRole?.({connected:true,admin});
                     acceptClimate(result);
+                    acceptSnowballs(result);
                 } catch (error) {
                     if (generation !== at) return;
                     if (error.code === 'denied') { await disconnect(error.message, false); return; }
@@ -316,6 +342,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             onRole?.({connected:true,admin});
             clock(result.time, result.now); schedule(); ui.notify(status);
             acceptClimate(result);
+            acceptSnowballs(result);
             if (hosting && admin && ['night','cycle'].includes(requestedTime)) await say('/time ' + requestedTime);
             if (admin && climateVersion>=1 && (hosting || result.climate?.revision===0) &&
                 seasons.includes(requestedClimate?.season) && weathers.includes(requestedClimate?.weather) &&
@@ -414,6 +441,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             const result = await io.request('say', {token,text});
             if (generation !== at) return false;
             acceptClimate(result);
+            acceptSnowballs(result);
             if (result.notice) ui.notify(result.notice);
             schedule(); return true;
         } catch (error) {
@@ -456,10 +484,60 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
             try {
                 const reply=await io.request('climate',{token:session,...fields});
                 if (generation!==at || session!==token) return false;
-                acceptClimate(reply);schedule();return true;
+                acceptClimate(reply);acceptSnowballs(reply);schedule();return true;
             } catch (error) {if(generation===at)ui.notify(error.message);return false;}
         };
         queuedWorld=queuedWorld.then(run,run);return queuedWorld;
+    }
+    function sendSnowballAction(change) {
+        if (!connected() || snowballsVersion<1) return Promise.resolve(false);
+        const kind=change?.kind || change?.action;
+        if (!['create','claim','move','release'].includes(kind)) return Promise.resolve(false);
+        if (snowballRelease && kind!=='release') return Promise.resolve(false);
+        const fields={kind};
+        if (kind!=='create') {
+            if (kind==='release' && !change.id) fields.id='';
+            else if (/^snow-\d{1,12}$/.test(change.id)) fields.id=change.id;
+            else return Promise.resolve(false);
+        }
+        const endpoint=kind==='release' && [change.x,change.y,change.z].every(Number.isFinite) &&
+            Math.abs(change.x)<=2048 && Math.abs(change.z)<=2048 && Math.abs(change.y)<=512;
+        if (kind==='create' || kind==='move' || endpoint) {
+            if (![change.x,change.y,change.z].every(Number.isFinite) || Math.abs(change.x)>2048 ||
+                Math.abs(change.z)>2048 || Math.abs(change.y)>512) return Promise.resolve(false);
+            fields.x=change.x;fields.y=change.y;fields.z=change.z;
+            if (change.radius!==undefined) {
+                if (!Number.isFinite(change.radius) || change.radius<.18 || change.radius>.85) {
+                    if(kind!=='release')return Promise.resolve(false);
+                } else fields.radius=change.radius;
+            }
+        }
+        const at=generation,session=token;
+        if (snowballFlight) {
+            // One network move only; a menu/teleport release may wait behind it.
+            // Keep at most that single release rather than a stale movement queue.
+            if (kind!=='release') return Promise.resolve(false);
+            if (snowballRelease) return snowballRelease;
+            const flight=snowballFlight;
+            const pending=flight.then(()=>generation===at && session===token ? sendSnowballAction(fields) : false,
+                ()=>false);
+            snowballRelease=pending;
+            pending.finally(()=>{if(snowballRelease===pending)snowballRelease=null;});
+            return pending;
+        }
+        const request=(async()=>{
+            try {
+                const reply=await io.request('snowball',{token:session,...fields});
+                if (generation!==at || session!==token || !connected()) return false;
+                acceptSnowballs(reply);schedule();return true;
+            } catch (error) {
+                if (generation===at && session===token && kind!=='move') ui.notify(error.message);
+                return false;
+            } finally {
+                if(generation===at && session===token)snowballFlight=null;
+            }
+        })();
+        snowballFlight=request;return request;
     }
     function setForeground(value) {
         if (foreground === !!value) return;
@@ -480,9 +558,10 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         if (event.key === '/') ui.primeCommand();
     });
     render();
-    return {setOpen:ui.setOpen, disconnect, setForeground, sendWorld, sendItemAction,
+    return {setOpen:ui.setOpen, disconnect, setForeground, sendWorld, sendItemAction,sendSnowballAction,
         isConnected:connected, isHost:() => connected() && admin,
         hasClimateSupport:() => connected() && climateVersion>=1,
+        hasSnowballSupport:() => connected() && snowballsVersion>=1,
         getClimate:() => roomClimate ? {...roomClimate} : null, setClimate,
         setTime:mode => ['day','night','cycle'].includes(mode) ? say('/time ' + mode) : Promise.resolve(false),
         status:() => ({phase,connected:connected(),admin,id,room,peers:peers.length}),

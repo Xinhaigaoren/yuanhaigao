@@ -20,10 +20,11 @@ const seasonPalettes = {
         sports:'#95a38b', roof:'#879497'},
     winter:{...summerPalette, background:'#e3e9e7', boundary:'#d8e0d8', boundaryStroke:'#aabbb4',
         defaultSurface:'#dce3d8', surfaces:{...surfaceColors, road:'#a8b2ad', path:'#d8dcd2',
-            plaza:'#ded8cd', pitch_apron:'#cfd8d0', court_apron:'#d7dcd1', dirt:'#d6d9c9',
-            planting:'#e4e9df', axis_sidewalk:'#e6e6db', forecourt:'#dfe2d9'},
-        mainRoute:'#d7d9d1', minorRoute:'#e4e8de', sports:'#b9c9bf', sportsStroke:'#f4f6ed',
-        midline:'#eff3e9', roof:'#c6d0d1', buildingStroke:'#71858b', stairs:'#788b83', snowEdge:'#f2f5ed'},
+            plaza:'#e5edf0', pitch_apron:'#e2ebed', court_apron:'#e2ebed', dirt:'#e0e8e7',
+            planting:'#e4e9df', axis_sidewalk:'#dce2df', forecourt:'#e4ecee'},
+        mainRoute:'#c4cece', minorRoute:'#dce4e2', track:'#d8e2e5', trackStroke:'#a4b4b8',
+        sports:'#dce7e8', sportsStroke:'#aabdc0', midline:'#9fafb3',
+        roof:'#c6d0d1', buildingStroke:'#71858b', stairs:'#788b83', snowEdge:'#f2f5ed'},
 };
 const mapSeasons = new Set(Object.keys(seasonPalettes));
 

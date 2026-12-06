@@ -8,10 +8,14 @@ const plantNames=/\b(broadleaf|conifer|poplar)\s*\/\s*(\d+)$/;
 function surfaceKind(name='') {
     const plant=name.match(plantNames);
     if(plant)return Number(plant[2])===0?0:plant[1]==='conifer'?2:1;
+    // These are authored outdoor materials, not a generic "floor" match: the
+    // Jinxi classroom/corridor floors must retain their original appearance.
+    if(/中心广场\s*\/\s*暖粉及浅黄相间砖|体育场\s*·\s*(褪色铁红跑道|压实砂土地)|跑道\s*·\s*褪色标线|[东西]足球场\s*·\s*(条纹草坪|浅色球场标线|灰色混凝土)|篮球场\s*·\s*(磨损灰绿塑胶|暗珊瑚色标志区|米白色球场标线|低饱和砖红围铺)/.test(name))return 6;
+    if(/场地\s*\/\s*(road|path|主路灰色铺面|小路暖灰铺面|建筑入口细石铺面)|中轴甬道\s*\/\s*(浅灰细砂石砖|深浅砖缝)|西北门\s*\/\s*(灰色错缝铺砖|磨损黄色边线)|道路\s*\/\s*旧白标线/.test(name))return 7;
+    if(/地形\s*\/\s*台阶踏面|台阶细部\s*\/\s*(深灰防滑压边|暖灰防滑标识砖|标识砖触面)|台阶彩绘\s*\/|506 台阶彩绘\s*\//.test(name))return 8;
     if(/校园低草|场地\s*\/\s*green|地被/.test(name))return 5;
     if(/屋面|观测圆顶|雨棚|西北门\s*\/\s*白色混凝土/.test(name)&&!(/屋底|压缝|立缝/.test(name)))return 4;
-    // Keep the authored roads, stair treads, court markings and playing surfaces
-    // legible. These are the existing planted edges and court-apron materials.
+    // Planted edges retain their older, lighter dusting of snow.
     if(/种植土|盆内土|花池土|篮球场.*砖红围铺|坡花坛.*石缘|雕塑种植台.*灰石/.test(name))return 3;
     return null;
 }
@@ -117,6 +121,75 @@ export function snowCoverHeight(cover,x,z) {
     return cover.data[iz*cover.width+ix];
 }
 
+// Snow that can be gathered is deliberately narrower than the set of surfaces
+// that look snowy: swept roads and steps must never become a shortcut between
+// tiers. Exact ground triangles keep the query out of roofs and indoor floors.
+export function createSnowGround(model,cover) {
+    const cellSize=9,stride=13,rows=[],cells=new Map();
+    const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+    const n=new THREE.Vector3(),normalMatrix=new THREE.Matrix3();
+    let collectable=0;
+    const key=(x,z)=>x+':'+z;
+    model.updateMatrixWorld(true);
+    model.traverse(mesh=>{
+        const geometry=mesh.geometry,part=geometry?.attributes.yhgSeasonKind;
+        if(!mesh.isMesh||mesh.isSkinnedMesh||!mesh.visible||!part||!part.array.some(k=>k>=5&&k<=8))return;
+        const position=geometry.attributes.position,index=geometry.index,normal=geometry.attributes.normal;
+        const count=index?.count??position.count;
+        normalMatrix.getNormalMatrix(mesh.matrixWorld);
+        for(let i=0;i+2<count;i+=3) {
+            const ia=index?index.getX(i):i,ib=index?index.getX(i+1):i+1,ic=index?index.getX(i+2):i+2;
+            const kind=part.getX(ia);
+            if(kind<5||kind>8||part.getX(ib)!==kind||part.getX(ic)!==kind)continue;
+            if(normal&&n.fromBufferAttribute(normal,ia).applyNormalMatrix(normalMatrix).y<.9)continue;
+            a.fromBufferAttribute(position,ia).applyMatrix4(mesh.matrixWorld);
+            b.fromBufferAttribute(position,ib).applyMatrix4(mesh.matrixWorld);
+            c.fromBufferAttribute(position,ic).applyMatrix4(mesh.matrixWorld);
+            const area=(b.x-a.x)*(c.z-a.z)-(c.x-a.x)*(b.z-a.z);
+            if(!Number.isFinite(area)||Math.abs(area)<1e-8)continue;
+            const sx=((b.y-a.y)*(c.z-a.z)-(c.y-a.y)*(b.z-a.z))/area;
+            const sz=((b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y))/area;
+            if(Math.hypot(sx,sz)>.18)continue;
+            const at=rows.length/stride;
+            rows.push(a.x,a.z,b.x,b.z,c.x,c.z,1/area,sx,sz,a.y-sx*a.x-sz*a.z,kind,
+                Math.min(a.y,b.y,c.y),Math.max(a.y,b.y,c.y));
+            if(kind===5||kind===6)collectable++;
+            const left=Math.floor(Math.min(a.x,b.x,c.x)/cellSize),right=Math.floor(Math.max(a.x,b.x,c.x)/cellSize);
+            const front=Math.floor(Math.min(a.z,b.z,c.z)/cellSize),back=Math.floor(Math.max(a.z,b.z,c.z)/cellSize);
+            for(let z=front;z<=back;z++)for(let x=left;x<=right;x++) {
+                const cell=key(x,z);let list=cells.get(cell);
+                if(!list){list=[];cells.set(cell,list);}list.push(at);
+            }
+        }
+    });
+    const triangles=new Float64Array(rows);
+    return {
+        query(x,z,y,target={}) {
+            if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(y))return null;
+            const list=cells.get(key(Math.floor(x/cellSize),Math.floor(z/cellSize)));
+            if(!list)return null;
+            let best=-Infinity,kind=0;
+            for(let j=0;j<list.length;j++) {
+                const t=list[j]*stride;
+                if(triangles[t+11]>y+.2||triangles[t+12]<y-.2)continue;
+                const u=((triangles[t+2]-x)*(triangles[t+5]-z)-(triangles[t+4]-x)*(triangles[t+3]-z))*triangles[t+6];
+                const v=((triangles[t+4]-x)*(triangles[t+1]-z)-(triangles[t]-x)*(triangles[t+5]-z))*triangles[t+6];
+                if(u< -1e-7||v< -1e-7||u+v>1.0000001)continue;
+                const height=triangles[t+7]*x+triangles[t+8]*z+triangles[t+9];
+                const nextKind=triangles[t+10];
+                // At a shared edge, prefer the swept/stepped face to its buried
+                // grass base rather than depending on GLB traversal order.
+                if(Math.abs(height-y)<=.2&&(height>best+1e-6||Math.abs(height-best)<=1e-6&&nextKind>=7&&kind<7)) {
+                    best=height;kind=nextKind;
+                }
+            }
+            if(!Number.isFinite(best)||(kind!==5&&kind!==6)||snowCoverHeight(cover,x,z)>best+.2)return null;
+            target.y=best;target.kind=kind;target.snowy=true;return target;
+        },
+        stats:()=>({triangles:triangles.length/stride,collectableTriangles:collectable,cells:cells.size}),
+    };
+}
+
 function randomBits(n) {
     n=Math.imul(n^n>>>16,0x7feb352d);n=Math.imul(n^n>>>15,0x846ca68b);
     return (n^n>>>16)>>>0;
@@ -152,9 +225,16 @@ function makeNoise() {
     map.needsUpdate=true;return map;
 }
 
-function seasonMaterials(model) {
+function seasonMaterials(model,cover) {
     const records=[],seen=new Set(),noise=makeNoise();
+    // The same conservative cover used by falling flakes is uploaded once.
+    // This prevents a snowy courtyard material from whitening a sheltered patch.
+    const coverTexture=new THREE.DataTexture(cover.data,cover.width,cover.height,THREE.RedFormat,THREE.FloatType);
+    coverTexture.minFilter=coverTexture.magFilter=THREE.NearestFilter;
+    coverTexture.generateMipmaps=false;coverTexture.needsUpdate=true;
     const uniforms={yhgSeason:{value:1},yhgSeasonNoise:{value:noise},
+        yhgSnowCover:{value:coverTexture},
+        yhgSnowBounds:{value:new THREE.Vector4(cover.minX,cover.minZ,cover.maxX-cover.minX,cover.maxZ-cover.minZ)},
         yhgLeafTint:{value:new THREE.Color()},yhgLeafMix:{value:0},
         yhgConiferTint:{value:new THREE.Color()},yhgConiferMix:{value:0}};
     model.traverse(mesh=>{
@@ -176,13 +256,13 @@ function seasonMaterials(model) {
                     .replace('#include <project_vertex>',
                         '#include <project_vertex>\nyhgSeasonPart = yhgSeasonKind; yhgSeasonWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;');
                 shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
-                    '#include <common>\nvarying float yhgSeasonPart; varying vec3 yhgSeasonWorld; varying float yhgSeasonUp; uniform float yhgSeason; uniform sampler2D yhgSeasonNoise; uniform vec3 yhgLeafTint; uniform float yhgLeafMix; uniform vec3 yhgConiferTint; uniform float yhgConiferMix;')
+                    '#include <common>\nvarying float yhgSeasonPart; varying vec3 yhgSeasonWorld; varying float yhgSeasonUp; uniform float yhgSeason; uniform sampler2D yhgSeasonNoise; uniform sampler2D yhgSnowCover; uniform vec4 yhgSnowBounds; uniform vec3 yhgLeafTint; uniform float yhgLeafMix; uniform vec3 yhgConiferTint; uniform float yhgConiferMix;')
                     .replace('#include <color_fragment>',`#include <color_fragment>
                     if (yhgSeasonPart > 0.5) {
                         float lightness = dot(diffuseColor.rgb, vec3(0.2126,0.7152,0.0722));
                         bool broadleaf = yhgSeasonPart < 1.5;
                         bool conifer = yhgSeasonPart > 1.5 && yhgSeasonPart < 2.5;
-                        bool grass = yhgSeasonPart > 4.5;
+                        bool grass = yhgSeasonPart > 4.5 && yhgSeasonPart < 5.5;
                         if (broadleaf || conifer || grass) {
                             vec3 tint = conifer ? yhgConiferTint : yhgLeafTint;
                             float amount = conifer ? yhgConiferMix : yhgLeafMix * (grass ? 0.48 : 1.0);
@@ -191,12 +271,23 @@ function seasonMaterials(model) {
                         if (yhgSeason > 2.5) {
                             float upward = smoothstep(0.55,0.92,yhgSeasonUp);
                             float patch = texture2D(yhgSeasonNoise,yhgSeasonWorld.xz * 0.037).r;
-                            float cover = broadleaf ? 0.20 : conifer ? 0.32 : yhgSeasonPart > 3.5 && yhgSeasonPart < 4.5 ? 0.88 : 0.63;
-                            diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.80,0.85,0.88),upward * cover * (0.65+0.35*patch));
+                            bool yard = yhgSeasonPart > 5.5 && yhgSeasonPart < 6.5;
+                            bool road = yhgSeasonPart > 6.5 && yhgSeasonPart < 7.5;
+                            bool stair = yhgSeasonPart > 7.5;
+                            bool ground = grass || yard || road || stair;
+                            float exposure = 1.0;
+                            if (ground) {
+                                vec2 uv = (yhgSeasonWorld.xz-yhgSnowBounds.xy)/yhgSnowBounds.zw;
+                                float ceiling = texture2D(yhgSnowCover,clamp(uv,vec2(0.0),vec2(1.0))).r;
+                                exposure = step(ceiling,yhgSeasonWorld.y+0.20);
+                            }
+                            float cover = broadleaf ? 0.20 : conifer ? 0.32 : yard ? 0.985 : road ? 0.60 : stair ? 0.55 : grass ? 0.90 : yhgSeasonPart > 3.5 && yhgSeasonPart < 4.5 ? 0.88 : 0.63;
+                            float grain = ground ? 0.96+0.04*patch : 0.65+0.35*patch;
+                            diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.80,0.85,0.88),upward * exposure * cover * grain);
                         }
                     }`);
             };
-            material.customProgramCacheKey=function(){return key.call(this)+'|yhg-season-1|'+compile.toString();};
+            material.customProgramCacheKey=function(){return key.call(this)+'|yhg-season-2|'+compile.toString();};
             material.needsUpdate=true;
         }
     });
@@ -214,12 +305,12 @@ function seasonMaterials(model) {
             uniforms.yhgLeafTint.value.set(p.leaf);uniforms.yhgLeafMix.value=p.mix;
             uniforms.yhgConiferTint.value.set(p.conifer);uniforms.yhgConiferMix.value=p.evergreen;
         },
-        dispose(){for(const r of records){r.material.onBeforeCompile=r.compile;r.material.customProgramCacheKey=r.key;r.material.needsUpdate=true;}noise.dispose();},
+        dispose(){for(const r of records){r.material.onBeforeCompile=r.compile;r.material.customProgramCacheKey=r.key;r.material.needsUpdate=true;}noise.dispose();coverTexture.dispose();},
     };
 }
 
 export function createCampusSeasons({scene,model,camera,renderer}) {
-    const cover=buildSnowOcclusion(model),materials=seasonMaterials(model);
+    const cover=buildSnowOcclusion(model),materials=seasonMaterials(model,cover),ground=createSnowGround(model,cover);
     const positions=new Float32Array(snowParticleCapacity*3),diameters=new Float32Array(snowParticleCapacity),opacity=new Float32Array(snowParticleCapacity);
     const geometry=new THREE.BufferGeometry();
     const position=new THREE.BufferAttribute(positions,3),diameter=new THREE.BufferAttribute(diameters,1),alpha=new THREE.BufferAttribute(opacity,1);
@@ -264,6 +355,7 @@ export function createCampusSeasons({scene,model,camera,renderer}) {
             preference=next;offset=nextOffset;resolve();
         },
         getState:now=>({...resolve(now)}),
+        getSnowGround:(x,z,y,target)=>resolve().resolvedSeason==='winter'?ground.query(x,z,y,target):null,
         setDarkness(value){darkness=Number.isFinite(value)?THREE.MathUtils.clamp(value,0,1):0;},
         setViewportHeight(value){if(Number.isFinite(value)&&value>0)viewportHeight=value;},
         setParticleBudget(value=snowParticleCapacity){budget=Number.isFinite(value)?Math.max(0,Math.min(snowParticleCapacity,Math.floor(value))):0;},
@@ -296,7 +388,8 @@ export function createCampusSeasons({scene,model,camera,renderer}) {
         },
         refreshMs(){const s=resolve();return s.resolvedWeather==='snow'?16:Math.min(3600000,s.nextChangeMs);},
         stats:()=>({particles:lastRendered,capacity:snowParticleCapacity,budget,hiddenRoofCount,materials:materials.count,
-            coverWidth:cover.width,coverHeight:cover.height,coverTriangles:cover.triangles,coverRasterTriangles:cover.rasterTriangles}),
+            coverWidth:cover.width,coverHeight:cover.height,coverTriangles:cover.triangles,coverRasterTriangles:cover.rasterTriangles,
+            snowGround:ground.stats()}),
         getOcclusion:()=>cover,
         dispose(){if(disposed)return;disposed=true;scene.remove(snow);geometry.dispose();material.dispose();materials.dispose();},
     };

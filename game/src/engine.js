@@ -357,6 +357,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         camera,
         stats,
         setHeldItem(item) { heldItem = item === 'sparkler' || isFireworkBox(item) ? item : 'none'; },
+        getHeldItem:() => heldItem,
         setFireworkBoxes(list, offset = 0) {
             fireworks.setBoxes(list, offset);
             fireworkAudio.setBoxes(list, offset);
@@ -370,6 +371,7 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
         getClimateState:() => seasons.getState(),
         getWeatherRefreshMs:() => seasons.refreshMs(),
         getSnowStats:() => seasons.stats(),
+        getSnowGround:(x, z, y, target) => seasons.getSnowGround(x, z, y, target),
         getQuality: () => quality,
         setLocalDayMode:dayClock.setLocalDayMode, setRoomDayMode:dayClock.setRoomDayMode,
         clearRoomDayMode:dayClock.clearRoomDayMode, getDayMode:dayClock.getDayMode,

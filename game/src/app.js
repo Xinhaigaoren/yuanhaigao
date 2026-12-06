@@ -12,6 +12,7 @@ import { createCampusActivities } from './activities.js';
 import { createCampusLAN } from './lan-client.js';
 import { createHeldItems } from './held-items.js';
 import { climatePreferences } from './climate-state.js';
+import { createSnowballs } from './snowballs.js';
 
 const find = id => document.getElementById(id);
 const canvas = find('scene');
@@ -134,7 +135,8 @@ async function boot() {
     const doorPrompt = find('door-prompt');
     const doorAction = find('door-action');
     const doorName = find('door-name');
-    let playing = false, overlay = null, currentDoor = null, currentActivity = null, currentItem = null, interaction = null, currentFloor = null;
+    let playing = false, overlay = null, currentDoor = null, currentActivity = null, currentItem = null, currentSnowball = null, interaction = null, currentFloor = null;
+    let snowballs = null;
     let nextMapDraw = 0, nextDoorCheck = 0, nextClimateDisplay = 0, renderedFrames = 0;
     let frameLimit = readFrameLimit(), thermalLevel = 0, reportedThermal = null, coolingTimer = 0;
     const activities = createCampusActivities({scene:engine.scene, controller, world, plan,
@@ -175,11 +177,14 @@ async function boot() {
         currentActivity = activities.candidate();
         currentDoor = doors.candidate();
         const item = items.candidate();
+        const snow = snowballs?.candidate();
         // A nearby box can always be lit. The generic "place" action yields to a
         // door, chalkboard or basketball hoop when either is already in reach.
-        interaction = item?.kind === 'ignite' ? item : currentActivity || currentDoor || item;
+        interaction = snow?.kind === 'snowball-release' ? snow :
+            item?.kind === 'ignite' ? item : currentActivity || currentDoor || item || snow;
         const target = interaction;
         currentItem = item && target === item ? item : null;
+        currentSnowball = snow && target === snow ? snow : null;
         doorPrompt.hidden = !target;
         if (!target) return;
         const {busy, blocked, targetOpen, action, name} = target;
@@ -198,6 +203,7 @@ async function boot() {
         touch.clear();
         controller.clearInput();
         activities.reset();
+        snowballs?.reset();
         currentFloor = activeFloor(floors, controller.position);
         refreshInteraction();
         map.draw(currentFloor);
@@ -252,6 +258,7 @@ async function boot() {
             const step = Math.min(remaining, .075);
             doors.update(step);
             controller.update(step);
+            snowballs?.update(step);
             remaining -= step;
         }
         activities.update(dt);
@@ -281,12 +288,15 @@ async function boot() {
         getIdleRefreshMs() {
             const sky = engine.getDayIdleRefreshMs(), sparks = engine.getFireworkRefreshMs();
             const weather = engine.getWeatherRefreshMs();
+            const rolling = snowballs?.refreshMs() || 0;
             let refresh = sky || sparks;
             if (sky && sparks) refresh = Math.min(sky, sparks);
-            return weather > 0 ? refresh > 0 ? Math.min(refresh, weather) : weather : refresh;
+            if (weather > 0) refresh = refresh > 0 ? Math.min(refresh, weather) : weather;
+            return rolling > 0 ? refresh > 0 ? Math.min(refresh, rolling) : rolling : refresh;
         },
         isIdle: () => controller.state === 'idle' && !controller.keys.size &&
-            !mobile.moveX && !mobile.moveY && !doors.isAnimating() && !activities.isAnimating() && !engine.remotePlayersMoving()});
+            !mobile.moveX && !mobile.moveY && !doors.isAnimating() && !activities.isAnimating() &&
+            !snowballs?.isAnimating() && !engine.remotePlayersMoving()});
     const items = createHeldItems({controller, world, engine, wake:loop.wake, bindTouchButton:touch.bindButton,
         sendRoomAction: change => lan.sendItemAction(change)});
     let roomClock = null, clockOffset = 0;
@@ -318,6 +328,7 @@ async function boot() {
         onPanel:setOverlay, onWake:loop.wake,
         onSoloCommand:items.command,
         onInventory:items.setRoomInventory,
+        onSnowballs:state => { snowballs?.setRoomState(state); loop.wake(); },
         onRole:placeNewArrival,
         onPeers(peers) {
             if (engine.syncRemotePlayers(peers)) loop.wake();
@@ -342,6 +353,12 @@ async function boot() {
             loop.wake();
         },
     });
+    snowballs = createSnowballs({scene:engine.scene, controller, world,
+        getClimate:engine.getClimateState, getSnowGround:engine.getSnowGround,
+        getHeldItem:engine.getHeldItem,
+        getSession:() => ({connected:lan.isConnected(), id:lan.status().id, supported:lan.hasSnowballSupport()}),
+        sendAction:change => lan.sendSnowballAction(change),
+        onChange:() => { nextDoorCheck = 0; loop.wake(); }, wake:loop.wake});
     function refreshClimateDisplay() {
         const state = engine.getClimateState();
         const online = lan.isConnected();
@@ -362,6 +379,7 @@ async function boot() {
     function syncActivity() {
         const active = playing && !overlay && isForeground() && canRender();
         engine.setEffectsActive(active);
+        snowballs?.setActive(active);
         controller.enabled = active;
         touch.suspend(!active);
         controller.clearInput();
@@ -420,7 +438,7 @@ async function boot() {
     };
     window.yhgActive = value => { window.yhgAppActive = Boolean(value); syncActivity(); };
     document.addEventListener('visibilitychange', syncActivity);
-    window.addEventListener('pagehide', () => { loop.setActive(false); engine.setEffectsActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
+    window.addEventListener('pagehide', () => { loop.setActive(false); engine.setEffectsActive(false); snowballs?.setActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
     window.addEventListener('pageshow', syncActivity);
     for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup']) {
         document.addEventListener(type, loop.wake, {capture:true, passive:true});
@@ -438,7 +456,8 @@ async function boot() {
         if (!controller.enabled) return false;
         refreshInteraction();
         if (doorPrompt.hidden || doorPrompt.disabled) return false;
-        if (currentItem) items.interact(currentItem.id);
+        if (currentSnowball) snowballs.interact(currentSnowball.id);
+        else if (currentItem) items.interact(currentItem.id);
         else if (interaction === currentActivity) activities.interact(currentActivity.id);
         else doors.interact(currentDoor.id, lan.isConnected() ? change => lan.sendWorld(change) : null);
         refreshInteraction();
@@ -496,6 +515,7 @@ async function boot() {
         items:items.status(), itemAction:currentItem ? {...currentItem} : null, fireworks:engine.getFireworkStats(),
         daylight:engine.getDaylightState(), remotePlayers:engine.getRemotePlayerStats(),
         climate:engine.getClimateState(), snow:engine.getSnowStats(), fireworkAudio:engine.getFireworkAudioStats(),
+        snowballs:snowballs?.status(),
         lan:lan.status(),
     });
 }

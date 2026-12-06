@@ -9,6 +9,8 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.Calendar;
+import java.util.TimeZone;
 
 /** In-memory authority for one LAN room, shared by the Android and desktop hosts. */
 final class RoomState {
@@ -23,6 +25,10 @@ final class RoomState {
     private String mode = "day", board = "", ownerToken;
     private String season = "auto", weather = "auto";
     private long climateRevision;
+    private final Map<String, Snowball> snowballs = new LinkedHashMap<>();
+    private long snowballsRevision;
+    private long snowCalendarNow = Long.MIN_VALUE, snowCalendarNext;
+    private boolean snowCalendarWinter;
     private final long started = System.nanoTime();
     private long epoch = System.currentTimeMillis(), nextId = 1, seq = 0, lastSweep, revision, playersVersion;
 
@@ -36,13 +42,18 @@ final class RoomState {
         final RoomFireworks.Bag bag = new RoomFireworks.Bag();
         boolean admin, placed;
         double x, y, z, yaw;
-        long lastSeen, lastPoll, chatRefill, lastWorld;
+        long lastSeen, lastPoll, chatRefill, lastWorld, lastSnowAction;
         double chatCredit = 5;
     }
     private static final class Message {
         final long seq;
         final String json;
         Message(long seq, String json) { this.seq = seq; this.json = json; }
+    }
+    private static final class Snowball {
+        String id, owner, holder = "";
+        double x, y, z, radius = .18;
+        long moved, touched;
     }
     private static String secret() {
         final char[] alphabet = "0123456789abcdef".toCharArray();
@@ -96,6 +107,7 @@ final class RoomState {
     }
     private void remove(Player p, String notice) {
         if (fireworks.clear(p.id, elapsed())) revision++;
+        releaseSnowballs(p.id, elapsed());
         sessions.remove(p.token);
         byId.remove(p.id);
         if (p.placed) playersVersion++;
@@ -104,6 +116,7 @@ final class RoomState {
     }
     private void expire(long now) {
         if (fireworks.clear(null,now)) revision++;
+        expireSnowballs(now);
         if (now-lastSweep<1500) return;
         lastSweep=now;
         Iterator<Player> iter = sessions.values().iterator();
@@ -113,6 +126,7 @@ final class RoomState {
             iter.remove();
             byId.remove(p.id);
             if (fireworks.clear(p.id,now)) revision++;
+            releaseSnowballs(p.id,now);
             if (p.placed) playersVersion++;
             if (p.admin) ownerToken=null;
             push("system", null, p.name+"（#"+p.id+"）已离线");
@@ -125,8 +139,151 @@ final class RoomState {
     private String climateJson() {
         return "{\"season\":"+quote(season)+",\"weather\":"+quote(weather)+",\"revision\":"+climateRevision+"}";
     }
+    // The same preset calendar as climate-state.js: Beijing Nov-Feb is winter.
+    // Cache until the next month (or a backwards clock jump), not per packet.
+    private boolean snowWinter() {
+        if (!"auto".equals(season)) return "winter".equals(season);
+        long wall=System.currentTimeMillis();
+        if (wall<snowCalendarNow || wall>=snowCalendarNext) {
+            Calendar calendar=Calendar.getInstance(TimeZone.getTimeZone("GMT+08:00"));
+            calendar.setTimeInMillis(wall);
+            int month=calendar.get(Calendar.MONTH)+1;
+            snowCalendarWinter=month<=2 || month>=11;
+            calendar.set(Calendar.DAY_OF_MONTH,1);
+            calendar.set(Calendar.HOUR_OF_DAY,0); calendar.set(Calendar.MINUTE,0);
+            calendar.set(Calendar.SECOND,0); calendar.set(Calendar.MILLISECOND,0);
+            calendar.add(Calendar.MONTH,1); snowCalendarNext=calendar.getTimeInMillis();
+        }
+        snowCalendarNow=wall;
+        return snowCalendarWinter;
+    }
+    private void releaseSnowballs(String player,long now) {
+        for (Snowball ball:snowballs.values()) if (player.equals(ball.holder)) {
+            ball.holder=""; ball.touched=now; snowballsRevision++;
+        }
+    }
+    private void expireSnowballs(long now) {
+        if (!snowWinter()) {
+            if (!snowballs.isEmpty()) { snowballs.clear(); snowballsRevision++; }
+            return;
+        }
+        Iterator<Snowball> iter=snowballs.values().iterator();
+        while (iter.hasNext()) {
+            Snowball ball=iter.next();
+            if (!ball.holder.isEmpty()) {
+                Player holder=byId.get(ball.holder);
+                if (holder==null || now-ball.moved>2500 || !"none".equals(holder.bag.held) ||
+                        "air".equals(holder.movement) || Math.hypot(ball.x-holder.x,ball.z-holder.z)>5 ||
+                        Math.abs(ball.y-holder.y)>1) {
+                    ball.holder=""; ball.touched=now; snowballsRevision++;
+                }
+            } else if (now-ball.touched>=12*60*1000) {
+                iter.remove(); snowballsRevision++;
+            }
+        }
+    }
+    private String snowballsJson() {
+        StringBuilder out=new StringBuilder(64+snowballs.size()*115);
+        out.append("{\"revision\":").append(snowballsRevision).append(",\"balls\":[");
+        boolean first=true;
+        for (Snowball ball:snowballs.values()) {
+            if (!first) out.append(','); first=false;
+            out.append("{\"id\":").append(quote(ball.id)).append(",\"owner\":").append(quote(ball.owner))
+                .append(",\"holder\":").append(quote(ball.holder)).append(",\"x\":").append(ball.x)
+                .append(",\"y\":").append(ball.y).append(",\"z\":").append(ball.z)
+                .append(",\"radius\":").append(ball.radius).append('}');
+        }
+        return out.append("]}").toString();
+    }
+    private String snowballReply() {
+        return "{\"ok\":true,\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+"}";
+    }
+    private static double snowCoordinate(String value,double bound) throws Fault {
+        return coordinate(value,bound,1000);
+    }
+    private void snowPlayerReady(Player p) throws Fault {
+        if (!snowWinter()) throw new Fault(409,"season","冬季积雪时才能滚雪球");
+        if (!p.placed || "air".equals(p.movement) || !"none".equals(p.bag.held))
+            throw new Fault(409,"invalid","请先空手站稳再滚雪球");
+    }
+    private static void snowNear(Player p,double x,double y,double z) throws Fault {
+        if (Math.hypot(x-p.x,z-p.z)>5 || Math.abs(y-p.y)>1 ||
+                !FireworkGround.canReach(p.x,p.y+.53,p.z,x,y+.28,z))
+            throw new Fault(400,"invalid","雪球离角色太远");
+    }
+    private String snowball(Player p,Map<String,String> q,long now) throws Fault {
+        String kind=q.get("kind");
+        if ("release".equals(kind)) {
+            String id=q.get("id");
+            if (id==null || id.isEmpty()) { releaseSnowballs(p.id,now); return snowballReply(); }
+            Snowball ball=snowballs.get(id);
+            if (ball!=null && p.id.equals(ball.holder)) {
+                // Finish the last predicted fraction of a step when it is safe.
+                // Even malformed or obsolete coordinates must not trap a holder.
+                if (q.containsKey("x") && q.containsKey("y") && q.containsKey("z")) {
+                    try { snowPlayerReady(p); moveSnowball(p,ball,q,now); }
+                    catch (Fault ignored) { /* Leave the last authoritative point. */ }
+                }
+                ball.holder=""; ball.touched=now; snowballsRevision++;
+            }
+            return snowballReply();
+        }
+        if (!"create".equals(kind) && !"claim".equals(kind) && !"move".equals(kind))
+            throw new Fault(400,"invalid","未知雪球操作");
+        snowPlayerReady(p);
+        long minimum="move".equals(kind)?90:250;
+        if (p.lastSnowAction!=0 && now-p.lastSnowAction<minimum)
+            throw new Fault(429,"limited","雪球操作太快，请稍候");
+        Snowball held=null;
+        for (Snowball ball:snowballs.values()) if (p.id.equals(ball.holder)) { held=ball; break; }
+        if ("create".equals(kind)) {
+            if (held!=null) return snowballReply();
+            double x=snowCoordinate(q.get("x"),2048),y=snowCoordinate(q.get("y"),512),z=snowCoordinate(q.get("z"),2048);
+            snowNear(p,x,y,z);
+            if (!FireworkGround.canPlace(x,y,z)) throw new Fault(400,"invalid","请在室外平坦积雪处开始");
+            String id="snow-"+p.id;
+            Snowball ball=snowballs.get(id);
+            if (ball!=null && !ball.holder.isEmpty()) throw new Fault(409,"busy","你的雪球正由另一位同学推动");
+            if (ball==null && snowballs.size()>=50) throw new Fault(409,"full","场上雪球已满，请接着滚附近的雪球");
+            if (ball==null) { ball=new Snowball();ball.id=id;ball.owner=p.id;snowballs.put(id,ball); }
+            ball.x=x;ball.y=y;ball.z=z;ball.radius=.18;ball.holder=p.id;ball.moved=ball.touched=now;
+            p.lastSnowAction=now;snowballsRevision++;
+            return snowballReply();
+        }
+        Snowball ball=snowballs.get(q.get("id"));
+        if (ball==null) throw new Fault(404,"gone","雪球已经离开了这里");
+        if ("claim".equals(kind)) {
+            if (held!=null && held!=ball) throw new Fault(409,"busy","请先放下当前雪球");
+            if (!ball.holder.isEmpty() && !p.id.equals(ball.holder)) throw new Fault(409,"busy","另一位同学正在滚这个雪球");
+            snowNear(p,ball.x,ball.y,ball.z);
+            boolean changed=!p.id.equals(ball.holder);
+            ball.holder=p.id;ball.moved=ball.touched=now;p.lastSnowAction=now;
+            if (changed) snowballsRevision++;
+            return snowballReply();
+        }
+        if (!p.id.equals(ball.holder)) throw new Fault(403,"denied","请先接手这个雪球");
+        if (moveSnowball(p,ball,q,now)) snowballsRevision++;
+        return snowballReply();
+    }
+    private boolean moveSnowball(Player p,Snowball ball,Map<String,String> q,long now) throws Fault {
+        double x=snowCoordinate(q.get("x"),2048),y=snowCoordinate(q.get("y"),512),z=snowCoordinate(q.get("z"),2048);
+        if (q.containsKey("radius")) {
+            double reported=snowCoordinate(q.get("radius"),.85);
+            if (reported<.18) throw new Fault(400,"invalid","雪球尺寸无效");
+        }
+        snowNear(p,x,y,z);
+        double distance=Math.hypot(x-ball.x,z-ball.z),seconds=Math.max(0,(now-ball.moved)/1000.0);
+        if (distance>7*seconds+.12 || Math.abs(y-ball.y)>.18 || !FireworkGround.canPlace(x,y,z) ||
+                !FireworkGround.canReach(ball.x,ball.y+.28,ball.z,x,y+.28,z))
+            throw new Fault(400,"invalid","请沿着积雪地面推动雪球");
+        boolean changed=ball.x!=x || ball.y!=y || ball.z!=z;
+        if (distance>0) ball.radius=Math.min(.85,Math.cbrt(ball.radius*ball.radius*ball.radius+distance*.004));
+        ball.x=x;ball.y=y;ball.z=z;ball.moved=ball.touched=now;p.lastSnowAction=now;
+        return changed;
+    }
     private String climateReply(String message) {
         return "{\"ok\":true,\"climateVersion\":1,\"now\":"+System.currentTimeMillis()+",\"climate\":"+climateJson()+
+                ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+
                 (message == null ? "" : ",\"notice\":"+quote(message))+"}";
     }
     private static boolean validSeason(String value) {
@@ -144,6 +301,7 @@ final class RoomState {
         // Validate both before committing either. Repeating a complete setting is idempotent.
         if (!validSeason(s) || !validWeather(w)) throw new Fault(400,"invalid","季节或天气无效");
         if (!season.equals(s) || !weather.equals(w)) { season=s; weather=w; climateRevision++; }
+        expireSnowballs(elapsed());
         return climateReply("校园季节和天气已更新；飘雪仅在冬季出现");
     }
     private String join(Map<String,String> q, long now) throws Fault {
@@ -162,7 +320,8 @@ final class RoomState {
         push("system",null,p.name+"（#"+p.id+"）加入了房间");
         return "{\"ok\":true,\"id\":"+quote(p.id)+",\"token\":"+quote(p.token)+",\"admin\":"+admin+
             ",\"room\":"+quote(roomId)+",\"itemsVersion\":6,\"climateVersion\":1,\"now\":"+System.currentTimeMillis()+
-            ",\"time\":"+timeJson()+",\"climate\":"+climateJson()+","+p.bag.fields()+"}";
+            ",\"time\":"+timeJson()+",\"climate\":"+climateJson()+
+            ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+","+p.bag.fields()+"}";
     }
     private static double coordinate(String value, double bound, int precision) throws Fault {
         try {
@@ -220,6 +379,9 @@ final class RoomState {
         }
         out.append("],\"itemsVersion\":6,\"climateVersion\":1,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
             .append(",\"time\":").append(timeJson()).append(",\"climate\":").append(climateJson());
+        out.append(",\"snowballsVersion\":1");
+        if (counter(q.get("sinceSnowballs"),-1)!=snowballsRevision)
+            out.append(",\"snowballs\":").append(snowballsJson());
         if (counter(q.get("sinceWorld"),-1)!=revision) {
             out.append(",\"world\":{\"revision\":").append(revision).append(",\"board\":").append(quote(board))
                 .append(",\"doors\":{");
@@ -356,6 +518,7 @@ final class RoomState {
             case "sync": return sync(p,q,now);
             case "world": return world(p,q,now);
             case "climate": return climate(p,q.get("season"),q.get("weather"));
+            case "snowball": return snowball(p,q,now);
             case "say": return say(p,q,now);
             case "leave": remove(p,"离开了房间"); return "{\"ok\":true}";
             default: throw new Fault(404,"invalid","房间接口不存在");

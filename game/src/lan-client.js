@@ -1,5 +1,6 @@
 import {createLanInterface} from './lan-ui.js';
 import {fireworkItems, fireworkItem, isFireworkBox, isNoveltyFirework, canonicalFireworkItem} from './firework-items.js';
+import {normalizeLiveWeather, liveWeatherStatus} from './weather-data.js';
 
 const homePort = '18761';
 const initialStatus = '连接同一 Wi-Fi，输入房主提供的地址。';
@@ -101,11 +102,12 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     let timer = 0, syncing = false, foreground = !document.hidden, failures = 0, started = false, lastContact = 0;
     let peers = [], rosterKey = '', queuedWorld = Promise.resolve(), lastPoll = -Infinity;
     let inventoryVersion = -1, inventory = null, itemsSupported = false, itemsVersion = 0, nextItemRequest = 0;
-    let climateVersion = 0, climateRevision = -1, roomClimate = null, climateOffset = 0;
+    let climateVersion = 0, climateRevision = -1, roomClimate = null, climateOffset = 0, liveWeatherVersion = 0;
+    let roomLiveKey = '';
     let snowballsVersion = 0, snowballsRevision = -1, snowballFlight = null, snowballRelease = null;
     let gameModesVersion = 0, gameModeRevision = -1, roomGameMode = null;
     const gameModes=['normal','infinite','spectator'];
-    const seasons = ['auto','spring','summer','autumn','winter'], weathers = ['auto','clear','snow'];
+    const seasons = ['auto','spring','summer','autumn','winter'], weathers = ['auto','clear','snow','live'];
     const upgradeNotice = '这个房间需要更新到 2.2 才能领用烟花道具。';
     const aerialUpgradeNotice = '升空礼花需要房主更新到 2.3，当前房间仍可使用烟花棒和烟花箱。';
     const patternUpgradeNotice = '2027 和校徽礼花需要房主更新到 2.4，当前房间可继续使用原有礼花。';
@@ -136,20 +138,29 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         onWake?.();
     }
     function acceptClimate(reply) {
+        const priorLiveVersion=liveWeatherVersion;
+        if (Number.isSafeInteger(reply.liveWeatherVersion) && reply.liveWeatherVersion>liveWeatherVersion)
+            liveWeatherVersion=reply.liveWeatherVersion;
         if (Number.isSafeInteger(reply.climateVersion) && reply.climateVersion > climateVersion) {
             climateVersion = reply.climateVersion;
         }
         const value=reply.climate, now=reply.now;
         if (climateVersion < 1 || !value || !seasons.includes(value.season) ||
             !weathers.includes(value.weather) || !Number.isFinite(now)) return;
+        if (value.weather==='live' && liveWeatherVersion<1) return;
+        const live=liveWeatherVersion>=1 && value.live!=null ? normalizeLiveWeather(value.live,now) : null;
+        if (value.live!=null && !live) return;
+        const liveKey=live ? JSON.stringify(live) : '';
         const revision=Number.isSafeInteger(value.revision) && value.revision>=0 ? value.revision : 0;
         if (revision < climateRevision) return;
         const offset=now-Date.now();
         if (revision===climateRevision && roomClimate?.season===value.season &&
-            roomClimate?.weather===value.weather && Math.abs(offset-climateOffset)<1200) return;
+            roomClimate?.weather===value.weather && liveKey===roomLiveKey && priorLiveVersion===liveWeatherVersion &&
+            Math.abs(offset-climateOffset)<1200) return;
         climateRevision=revision;climateOffset=offset;
-        roomClimate={season:value.season,weather:value.weather};
-        onClimate?.({...roomClimate},climateOffset);onWake?.();
+        roomLiveKey=liveKey;
+        roomClimate={season:value.season,weather:value.weather,...(live ? {live} : {})};
+        onClimate?.({...roomClimate,...(live ? {live:{...live}} : {})},climateOffset);onWake?.();
     }
     function acceptSnowballs(reply) {
         if (Number.isSafeInteger(reply.snowballsVersion) && reply.snowballsVersion>snowballsVersion)
@@ -185,7 +196,7 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         token = ''; id = null; admin = false; room = ''; roomUrl = ''; hosting = false; failures = 0;
         clockKey = ''; worldRevision = playersVersion = null; latest = 0; peers = []; rosterKey = '';
         inventoryVersion = -1; inventory = null; itemsSupported = false; itemsVersion = 0; queuedWorld = Promise.resolve();
-        climateVersion=0;climateRevision=-1;roomClimate=null;climateOffset=0;
+        climateVersion=0;climateRevision=-1;roomClimate=null;climateOffset=0;liveWeatherVersion=0;roomLiveKey='';
         snowballsVersion=0;snowballsRevision=-1;snowballFlight=null;snowballRelease=null;
         gameModesVersion=0;gameModeRevision=-1;roomGameMode=null;
         legacyEquipment.clear();
@@ -449,6 +460,9 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         if (/^\/(?:season|weather)(?:\s|$)/i.test(text) && climateVersion<1) {
             ui.notify(climateUpgradeNotice);return false;
         }
+        if (/^\/weather\s+live(?:\s|$)/i.test(text) && liveWeatherVersion<1) {
+            ui.notify('房主升级到 3.1 后可同步海林实时天气。');return false;
+        }
         if (/^\/gamemode(?:\s|$)/i.test(text) && gameModesVersion<1) {
             ui.notify('房主升级到 3.0 后可设置游戏模式。');return false;
         }
@@ -498,6 +512,9 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
         if (!connected()) return Promise.resolve(false);
         if (!admin) {ui.notify('季节和天气由房主统一设置。');return Promise.resolve(false);}
         if (climateVersion<1) {ui.notify(climateUpgradeNotice);return Promise.resolve(false);}
+        if (value?.weather==='live' && liveWeatherVersion<1) {
+            ui.notify('房主升级到 3.1 后可同步海林实时天气。');return Promise.resolve(false);
+        }
         const fields={};
         if (value?.season!==undefined) fields.season=value.season;
         if (value?.weather!==undefined) fields.weather=value.weather;
@@ -511,6 +528,23 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
                 if (generation!==at || session!==token) return false;
                 acceptClimate(reply);acceptSnowballs(reply);schedule();return true;
             } catch (error) {if(generation===at)ui.notify(error.message);return false;}
+        };
+        queuedWorld=queuedWorld.then(run,run);return queuedWorld;
+    }
+    function publishLiveWeather(value) {
+        if (!connected() || !admin || climateVersion<1 || liveWeatherVersion<1 || roomClimate?.weather!=='live')
+            return Promise.resolve(false);
+        const snapshot=normalizeLiveWeather(value,Date.now()+climateOffset);
+        if (!snapshot || liveWeatherStatus(snapshot,Date.now()+climateOffset)==='unavailable') return Promise.resolve(false);
+        if (JSON.stringify(snapshot)===roomLiveKey) return Promise.resolve(true);
+        const at=generation,session=token;
+        const run=async()=>{
+            if (!connected() || !admin || generation!==at || session!==token || liveWeatherVersion<1 || roomClimate?.weather!=='live') return false;
+            try {
+                const reply=await io.request('live-weather',{token:session,...snapshot});
+                if (generation!==at || session!==token || !connected()) return false;
+                acceptClimate(reply);schedule();return true;
+            } catch { return false; }
         };
         queuedWorld=queuedWorld.then(run,run);return queuedWorld;
     }
@@ -602,9 +636,10 @@ export function createCampusLAN({getProfile, getPose, onPeers, onClock, onPanel,
     return {setOpen:ui.setOpen, disconnect, setForeground, sendWorld, sendItemAction,sendSnowballAction,setGameMode,
         isConnected:connected, isHost:() => connected() && admin,
         hasClimateSupport:() => connected() && climateVersion>=1,
+        hasLiveWeatherSupport:() => connected() && climateVersion>=1 && liveWeatherVersion>=1,
         hasSnowballSupport:() => connected() && snowballsVersion>=1,
         hasGameModeSupport:() => connected() && gameModesVersion>=1,
-        getClimate:() => roomClimate ? {...roomClimate} : null, setClimate,
+        getClimate:() => roomClimate ? {...roomClimate,...(roomClimate.live ? {live:{...roomClimate.live}} : {})} : null, setClimate, publishLiveWeather,
         setTime:mode => ['day','night','cycle'].includes(mode) ? say('/time ' + mode) : Promise.resolve(false),
         status:() => ({phase,connected:connected(),admin,id,room,peers:peers.length,mode:roomGameMode || 'normal'}),
         start() {

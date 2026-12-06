@@ -14,6 +14,8 @@ import { createHeldItems } from './held-items.js';
 import { climatePreferences } from './climate-state.js';
 import { createSnowballs } from './snowballs.js';
 import { createCleanScreen } from './clean-screen.js';
+import { createLiveWeather } from './live-weather.js';
+import { liveWeatherStatus } from './weather-data.js';
 
 const find = id => document.getElementById(id);
 const canvas = find('scene');
@@ -34,7 +36,10 @@ function readFrameLimit() {
 }
 
 function readClimatePreference() {
-    try { return climatePreferences(JSON.parse(localStorage.getItem('yhg.climate') || 'null')); }
+    try {
+        const value = climatePreferences(JSON.parse(localStorage.getItem('yhg.climate') || 'null'));
+        return {season:value.season, weather:value.weather};
+    }
     catch { return climatePreferences(null); }
 }
 
@@ -143,8 +148,10 @@ async function boot() {
     const doorPrompt = find('door-prompt');
     const doorAction = find('door-action');
     const doorName = find('door-name');
-    let playing = false, overlay = null, currentDoor = null, currentActivity = null, currentItem = null, currentSnowball = null, interaction = null, currentFloor = null;
-    let snowballs = null, cleanScreen = null;
+    let playing = false, pageActive = true, overlay = null, currentDoor = null, currentActivity = null, currentItem = null, currentSnowball = null, interaction = null, currentFloor = null;
+    let snowballs = null, cleanScreen = null, weatherClient = null;
+    let localWeatherState = {snapshot:null, status:'unavailable', loading:false, error:''};
+    let livePolicyKey = '', lastPublishedWeather = '', publishingWeather = 0, publishWeatherError = '';
     let nextMapDraw = 0, nextDoorCheck = 0, nextClimateDisplay = 0, renderedFrames = 0;
     let frameLimit = readFrameLimit(), thermalLevel = 0, reportedThermal = null, coolingTimer = 0;
     const activities = createCampusActivities({scene:engine.scene, controller, world, plan,
@@ -233,6 +240,13 @@ async function boot() {
         onRequestClose: () => setOverlay(null), onReset: () => { resetPlayer(); setOverlay(null); },
         getFrameLimit: () => frameLimit,
         onFireworkSoundChange: volume => engine.setFireworkVolume(volume),
+        onRefreshLiveWeather:async () => {
+            syncLiveWeatherPolicy();
+            const key = livePolicyKey;
+            if (!key || !weatherClient) return false;
+            const result = await weatherClient.refresh({force:true});
+            return key === livePolicyKey && result.status !== 'unavailable' && !result.error;
+        },
         onGameModeChange:async mode => {
             if (!gameModes.has(mode)) return false;
             if (lan.isConnected()) {
@@ -246,9 +260,11 @@ async function boot() {
             return true;
         },
         onClimateChange: async value => {
-            const preference = climatePreferences(value);
+            const choice = climatePreferences(value);
+            const preference = {season:choice.season, weather:choice.weather};
             if (lan.isConnected()) {
                 if (!lan.isHost() || !lan.hasClimateSupport()) return false;
+                if (preference.weather === 'live' && !lan.hasLiveWeatherSupport()) return false;
                 try { return await lan.setClimate(preference); }
                 finally { refreshClimateDisplay(); loop.wake(); }
             }
@@ -274,7 +290,7 @@ async function boot() {
         }});
 
     function isForeground() {
-        return !document.hidden && window.yhgAppActive !== false;
+        return pageActive && !document.hidden && window.yhgAppActive !== false;
     }
     function tick(now, dt) {
         // Substep the world on slower devices; never catch up time spent in a menu.
@@ -357,8 +373,8 @@ async function boot() {
         },
         getClimate:() => localClimate,
         onClimate(value, offset = 0) {
-            roomClimate = value ? climatePreferences(value) : null;
             climateOffset = value && Number.isFinite(offset) ? offset : 0;
+            roomClimate = value ? climatePreferences(value, Date.now() + climateOffset) : null;
             applyClimatePolicy();
             loop.wake();
         },
@@ -402,6 +418,60 @@ async function boot() {
         onChange:hidden => { engine.setSceneUIHidden(hidden); loop.wake(); }});
     const cleanScreenToggle = find('clean-screen-toggle');
     if (cleanScreenToggle) touch.bindButton(cleanScreenToggle);
+    weatherClient = createLiveWeather({
+        now:() => Date.now() + (lan.isConnected() ? climateOffset : 0),
+        onUpdate(state) {
+            // Only this provider owns the local cache. Shared room snapshots
+            // never enter it, even when another host has newer weather data.
+            localWeatherState = state;
+            if (!lan.isConnected()) applyClimatePolicy();
+            else refreshClimateDisplay();
+            publishCurrentLiveWeather(state);
+            loop.wake();
+        },
+    });
+    localWeatherState = weatherClient.getState();
+    function desiredLiveSource() {
+        if (!playing || !isForeground()) return '';
+        if (!lan.isConnected()) return localClimate.weather === 'live' ? 'solo' : '';
+        if (!lan.isHost() || !lan.hasLiveWeatherSupport() || roomClimate?.weather !== 'live') return '';
+        const room = lan.status();
+        return 'room:' + room.room + ':' + room.id;
+    }
+    function syncLiveWeatherPolicy() {
+        if (!weatherClient) return;
+        const key = desiredLiveSource();
+        if (key === livePolicyKey) return;
+        // Change identity before synchronous provider callbacks. A room-to-room
+        // transition must also abort the old request when both hosts use live.
+        livePolicyKey = key;
+        lastPublishedWeather = ''; publishingWeather = 0; publishWeatherError = '';
+        weatherClient.setEnabled(false);
+        if (key) weatherClient.setEnabled(true);
+    }
+    function publishCurrentLiveWeather(report) {
+        const key = desiredLiveSource();
+        if (!key.startsWith('room:') || key !== livePolicyKey || !report.snapshot || report.status === 'unavailable') return;
+        const snapshot = report.snapshot;
+        const signature = key + ':' + snapshot.fetchedAt + ':' + snapshot.observedAt + ':' + snapshot.code;
+        if (lastPublishedWeather === signature) return;
+        lastPublishedWeather = signature; publishingWeather++; publishWeatherError = '';
+        Promise.resolve(lan.publishLiveWeather(snapshot)).then(ok => {
+            if (livePolicyKey !== key) return;
+            if (!ok) {
+                if (lastPublishedWeather === signature) lastPublishedWeather = '';
+                publishWeatherError = '天气已获取，暂未同步到房间；稍后可再次刷新。';
+            }
+        }).catch(() => {
+            if (livePolicyKey !== key) return;
+            if (lastPublishedWeather === signature) lastPublishedWeather = '';
+            publishWeatherError = '暂时无法同步房间天气。';
+        }).finally(() => {
+            if (livePolicyKey !== key) return;
+            publishingWeather = Math.max(0, publishingWeather - 1);
+            refreshClimateDisplay(); loop.wake();
+        });
+    }
     function refreshGameModeDisplay() {
         const online = lan.isConnected();
         settings.setGameModeState({mode:controller.gameMode || 'normal', online,
@@ -424,7 +494,16 @@ async function boot() {
         const state = engine.getClimateState();
         const online = lan.isConnected();
         settings.setClimateState({...state, ...(state.preference || {}), online,
-            isHost:online && lan.isHost(), supported:!online || lan.hasClimateSupport()});
+            isHost:online && lan.isHost(), supported:!online || lan.hasClimateSupport(),
+            liveSupported:!online || lan.hasLiveWeatherSupport()});
+        if (online) {
+            const snapshot = roomClimate?.live || null;
+            const host = lan.isHost();
+            const local = weatherClient?.getState() || localWeatherState;
+            settings.setLiveWeatherState({snapshot, status:liveWeatherStatus(snapshot, Date.now() + climateOffset),
+                loading:host && (local.loading || publishingWeather > 0),
+                error:host ? publishWeatherError || local.error : ''});
+        } else settings.setLiveWeatherState(weatherClient?.getState() || localWeatherState);
         map.setSeason(state.resolvedSeason);
         refreshGameModeDisplay();
     }
@@ -433,9 +512,11 @@ async function boot() {
         // Older rooms keep their established summer view. Their local seasonal
         // preference is restored on leaving and is never overwritten by a host.
         const preference = online ? roomClimate && lan.hasClimateSupport() ? roomClimate :
-            {season:'summer', weather:'clear'} : localClimate;
+            {season:'summer', weather:'clear'} : localClimate.weather === 'live' ?
+                {...localClimate, live:localWeatherState.snapshot} : localClimate;
         engine.setClimate(preference, online && roomClimate ? climateOffset : 0);
         refreshClimateDisplay();
+        syncLiveWeatherPolicy();
     }
     applyClimatePolicy();
     applyGameModePolicy();
@@ -453,6 +534,7 @@ async function boot() {
         }
         loop.setActive(active);
         lan.setForeground(isForeground());
+        syncLiveWeatherPolicy();
         refreshPortrait();
     }
     function applyThermal(level, couldRender) {
@@ -502,8 +584,8 @@ async function boot() {
     };
     window.yhgActive = value => { window.yhgAppActive = Boolean(value); syncActivity(); };
     document.addEventListener('visibilitychange', syncActivity);
-    window.addEventListener('pagehide', () => { cleanScreen?.restore(); loop.setActive(false); engine.setEffectsActive(false); snowballs?.setActive(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
-    window.addEventListener('pageshow', syncActivity);
+    window.addEventListener('pagehide', () => { pageActive = false; cleanScreen?.restore(); loop.setActive(false); engine.setEffectsActive(false); snowballs?.setActive(false); livePolicyKey = ''; lastPublishedWeather = ''; publishingWeather = 0; publishWeatherError = ''; weatherClient?.setEnabled(false); lan.setForeground(false); pacing.pause(); touch.clear(); controller.clearInput(); });
+    window.addEventListener('pageshow', () => { pageActive = true; syncActivity(); });
     for (const type of ['pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup']) {
         document.addEventListener(type, loop.wake, {capture:true, passive:true});
     }
@@ -580,6 +662,9 @@ async function boot() {
         items:items.status(), itemAction:currentItem ? {...currentItem} : null, fireworks:engine.getFireworkStats(),
         daylight:engine.getDaylightState(), remotePlayers:engine.getRemotePlayerStats(),
         climate:engine.getClimateState(), snow:engine.getSnowStats(), fireworkAudio:engine.getFireworkAudioStats(),
+        liveWeather:{source:livePolicyKey, publishing:publishingWeather,
+            ...(lan.isConnected() ? {snapshot:roomClimate?.live || null,
+                status:liveWeatherStatus(roomClimate?.live, Date.now() + climateOffset)} : weatherClient.getState())},
         snowballs:snowballs?.status(),
         lan:lan.status(),
     });

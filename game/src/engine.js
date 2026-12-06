@@ -228,6 +228,8 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
     const applyNight = createCampusNight(scene, campus.scene, sky, sun, fill);
     const seasons = createCampusSeasons({scene, model:campus.scene, camera, renderer,
         world:environment.world || {}, plan:environment.plan || {}});
+    const weatherBaseSky = scene.background.clone(), weatherBaseFog = scene.fog.color.clone();
+    let weatherApplied = false;
     setStatus('正在为蓝白校服角色加载动作…');
     const studentBuffer = await loadStudentBuffer();
     const student = await loader.parseAsync(studentBuffer, '');
@@ -416,10 +418,32 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
             }
             interiorMix += (Number(indoor) - interiorMix) * (1 - Math.exp(-5.4 * dt));
             const night = dayClock.darkness();
+            // The night hook caches its last darkness value. Restore its base
+            // before composing weather so a stationary cloudy view cannot tint
+            // itself repeatedly or retain that tint after returning to clear.
+            if (weatherApplied) {
+                scene.background.copy(weatherBaseSky);
+                scene.fog.color.copy(weatherBaseFog);
+            }
             applyNight(night);
+            weatherBaseSky.copy(scene.background);
+            weatherBaseFog.copy(scene.fog.color);
             sky.intensity = (2.23 - .77 * interiorMix) * (1 - .68 * night);
             sun.intensity = (2.8 - 2.63 * interiorMix) * (1 - .84 * night);
             fill.intensity = (.44 - .19 * interiorMix) * (1 - .40 * night);
+            seasons.setDarkness(night);
+            const atmosphere = seasons.getAtmosphere();
+            weatherApplied = atmosphere.active;
+            if (weatherApplied) {
+                scene.background.lerp(atmosphere.skyColor, atmosphere.skyMix);
+                scene.fog.color.lerp(atmosphere.fogColor, atmosphere.fogMix);
+                sky.intensity *= atmosphere.skyFactor;
+                sun.intensity *= atmosphere.sunFactor;
+                fill.intensity *= atmosphere.fillFactor;
+            }
+            scene.fog.near = atmosphere.fogNear;
+            scene.fog.far = atmosphere.fogFar;
+            applyNight.setWeather(weatherApplied ? atmosphere.skyMix : 0, atmosphere.skyColor);
             interiorLight.visible = interiorMix > .006;
             if (interiorLight.visible) {
                 interiorLight.intensity = (2.7 + 5.2 * night) * interiorMix;
@@ -459,7 +483,6 @@ export async function createEngine(canvas, loadCampusBuffer, loadStudentBuffer, 
             // Snow uses the remaining point budget; the established firework
             // detail and the player's drawing resolution remain independent.
             seasons.setParticleBudget(Math.max(0, Math.min(600, 3200 - fireworks.stats().particles)));
-            seasons.setDarkness?.(night);
             seasons.update(Date.now());
             fireworkAudio.update(camera.position);
             renderer.render(scene, camera);

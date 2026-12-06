@@ -25,6 +25,7 @@ final class RoomState {
     private String mode = "day", board = "", ownerToken;
     private String season = "auto", weather = "auto";
     private long climateRevision;
+    private LiveWeather liveWeather;
     private final Map<String, Snowball> snowballs = new LinkedHashMap<>();
     private long snowballsRevision;
     private long snowCalendarNow = Long.MIN_VALUE, snowCalendarNext;
@@ -54,6 +55,18 @@ final class RoomState {
         String id, owner, holder = "";
         double x, y, z, radius = .18;
         long moved, touched;
+    }
+    private static final class LiveWeather {
+        int code;
+        String condition;
+        double tempC, cloudCover, precipitation, windSpeed, windDirection;
+        long observedAt, fetchedAt;
+        String json() {
+            return "{\"provider\":\"open-meteo\",\"location\":\"hailin\",\"condition\":"+quote(condition)+
+                ",\"code\":"+code+",\"tempC\":"+tempC+",\"cloudCover\":"+cloudCover+
+                ",\"precipitation\":"+precipitation+",\"windSpeed\":"+windSpeed+",\"windDirection\":"+windDirection+
+                ",\"observedAt\":"+observedAt+",\"fetchedAt\":"+fetchedAt+"}";
+        }
     }
     private static String secret() {
         final char[] alphabet = "0123456789abcdef".toCharArray();
@@ -137,7 +150,8 @@ final class RoomState {
         return "{\"mode\":"+quote(mode)+",\"epoch\":"+epoch+"}";
     }
     private String climateJson() {
-        return "{\"season\":"+quote(season)+",\"weather\":"+quote(weather)+",\"revision\":"+climateRevision+"}";
+        return "{\"season\":"+quote(season)+",\"weather\":"+quote(weather)+",\"revision\":"+climateRevision+
+            ",\"live\":"+(!"live".equals(weather) || liveWeather==null?"null":liveWeather.json())+"}";
     }
     private static boolean validGameMode(String value) {
         return "normal".equals(value) || "infinite".equals(value) || "spectator".equals(value);
@@ -307,7 +321,7 @@ final class RoomState {
         return changed;
     }
     private String climateReply(String message) {
-        return "{\"ok\":true,\"climateVersion\":1,\"now\":"+System.currentTimeMillis()+",\"climate\":"+climateJson()+
+        return "{\"ok\":true,\"climateVersion\":1,\"liveWeatherVersion\":1,\"now\":"+System.currentTimeMillis()+",\"climate\":"+climateJson()+
                 ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+
                 (message == null ? "" : ",\"notice\":"+quote(message))+"}";
     }
@@ -316,7 +330,66 @@ final class RoomState {
                 "autumn".equals(value) || "winter".equals(value);
     }
     private static boolean validWeather(String value) {
-        return "auto".equals(value) || "clear".equals(value) || "snow".equals(value);
+        return "auto".equals(value) || "clear".equals(value) || "snow".equals(value) || "live".equals(value);
+    }
+    private static String liveCondition(int code) {
+        switch(code) {
+            case 0: case 1: return "clear";
+            case 2: case 3: return "cloudy";
+            case 45: case 48: return "fog";
+            case 51: case 53: case 55: case 56: case 57: case 61: case 63: case 65:
+            case 66: case 67: case 80: case 81: case 82: return "rain";
+            case 71: case 73: case 75: case 77: case 85: case 86: return "snow";
+            case 95: case 96: case 99: return "thunderstorm";
+            default: return null;
+        }
+    }
+    private static double liveNumber(Map<String,String> q,String key,double min,double max) throws Fault {
+        String raw=q.get(key);
+        try {
+            if (raw==null || raw.length()>48 || raw.trim().isEmpty()) throw new NumberFormatException();
+            double value=Double.parseDouble(raw);
+            if (Double.isNaN(value) || Double.isInfinite(value) || value<min || value>max) throw new NumberFormatException();
+            return value;
+        } catch (NumberFormatException bad) { throw new Fault(400,"invalid","实时天气数据无效"); }
+    }
+    private static long liveTime(Map<String,String> q,String key,long now) throws Fault {
+        String raw=q.get(key);
+        try {
+            if (raw==null || !raw.matches("[0-9]{13,16}")) throw new NumberFormatException();
+            long value=Long.parseLong(raw);
+            if (value<1577836800000L || value>now+3600000L || value<now-7200000L) throw new NumberFormatException();
+            return value;
+        } catch (NumberFormatException bad) { throw new Fault(400,"invalid","实时天气时间过旧或无效"); }
+    }
+    private String publishLiveWeather(Player p,Map<String,String> q) throws Fault {
+        if (!p.admin) throw new Fault(403,"denied","实时天气由房主获取并同步");
+        if (!"live".equals(weather)) throw new Fault(409,"mode","请先选择海林实时天气");
+        int size=0;
+        for (Map.Entry<String,String> entry:q.entrySet()) {
+            size+=entry.getKey().length()+(entry.getValue()==null?0:entry.getValue().length());
+            if (size>2048 || q.size()>16) throw new Fault(400,"invalid","实时天气数据过大");
+        }
+        if (!"open-meteo".equals(q.get("provider")) || !"hailin".equals(q.get("location")))
+            throw new Fault(400,"invalid","实时天气来源无效");
+        LiveWeather next=new LiveWeather();
+        double code=liveNumber(q,"code",0,99);
+        if (code!=Math.floor(code)) throw new Fault(400,"invalid","实时天气代码无效");
+        next.code=(int)code;next.condition=liveCondition(next.code);
+        if (next.condition==null || !next.condition.equals(q.get("condition")))
+            throw new Fault(400,"invalid","实时天气代码与类型不符");
+        next.tempC=liveNumber(q,"tempC",-100,80);
+        next.cloudCover=liveNumber(q,"cloudCover",0,100);
+        next.precipitation=liveNumber(q,"precipitation",0,500);
+        next.windSpeed=liveNumber(q,"windSpeed",0,120);
+        next.windDirection=liveNumber(q,"windDirection",0,360);
+        long now=System.currentTimeMillis();
+        next.observedAt=liveTime(q,"observedAt",now);next.fetchedAt=liveTime(q,"fetchedAt",now);
+        if (next.fetchedAt<next.observedAt-3600000L) throw new Fault(400,"invalid","实时天气时间无效");
+        if (liveWeather!=null && (next.observedAt<liveWeather.observedAt || next.fetchedAt<liveWeather.fetchedAt))
+            throw new Fault(409,"outdated","忽略较旧的实时天气结果");
+        if (liveWeather==null || !next.json().equals(liveWeather.json())) {liveWeather=next;climateRevision++;}
+        return climateReply(null);
     }
     private String climate(Player p,String nextSeason,String nextWeather) throws Fault {
         if (!p.admin) throw new Fault(403,"denied","季节和天气由房主统一设置");
@@ -344,7 +417,7 @@ final class RoomState {
         if (admin) ownerToken=p.token;
         push("system",null,p.name+"（#"+p.id+"）加入了房间");
         return "{\"ok\":true,\"id\":"+quote(p.id)+",\"token\":"+quote(p.token)+",\"admin\":"+admin+
-            ",\"room\":"+quote(roomId)+",\"itemsVersion\":6,\"climateVersion\":1,\"now\":"+System.currentTimeMillis()+
+            ",\"room\":"+quote(roomId)+",\"itemsVersion\":6,\"climateVersion\":1,\"liveWeatherVersion\":1,\"now\":"+System.currentTimeMillis()+
             ",\"time\":"+timeJson()+",\"climate\":"+climateJson()+
             ",\"snowballsVersion\":1,\"snowballs\":"+snowballsJson()+
             ",\"gameModesVersion\":1,\"gameMode\":"+gameModeJson(p)+","+p.bag.fields()+"}";
@@ -403,7 +476,7 @@ final class RoomState {
                 out.append(m.json);
             }
         }
-        out.append("],\"itemsVersion\":6,\"climateVersion\":1,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
+        out.append("],\"itemsVersion\":6,\"climateVersion\":1,\"liveWeatherVersion\":1,\"latest\":").append(seq).append(",\"now\":").append(System.currentTimeMillis())
             .append(",\"time\":").append(timeJson()).append(",\"climate\":").append(climateJson());
         out.append(",\"snowballsVersion\":1");
         out.append(",\"gameModesVersion\":1,\"gameMode\":").append(gameModeJson(p));
@@ -492,7 +565,7 @@ final class RoomState {
         if (!p.admin) throw new Fault(403,"denied","只有房主可以使用指令");
         String[] parts=text.toLowerCase(Locale.ROOT).split("\\s+");
         if (parts.length==1 && parts[0].equals("/help"))
-            return notice("/give @s|玩家编号 烟花棒|烟花箱|礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/give @s 窜天猴|飞天水母|地面陀螺|七彩转轮|彩珠筒|鞭炮 [数量]　/season auto|spring|summer|autumn|winter　/weather auto|clear|snow　/gamemode normal|infinite|spectator [@s|玩家编号]　/time day|night|cycle　/list　/kick 玩家编号　/help");
+            return notice("/give @s|玩家编号 烟花棒|烟花箱|礼花 [数量] [小型|中型|大型|特大]　/give @s 混合礼花 [数量] [超长]　/give @s 窜天猴|飞天水母|地面陀螺|七彩转轮|彩珠筒|鞭炮 [数量]　/season auto|spring|summer|autumn|winter　/weather auto|clear|snow|live　/gamemode normal|infinite|spectator [@s|玩家编号]　/time day|night|cycle　/list　/kick 玩家编号　/help");
         if (parts[0].equals("/give")) {
             if (parts.length<3 || parts.length>5) throw RoomFireworks.bad("用法：/give @s 或玩家编号 烟花棒、烟花箱或礼花 [数量] [尺寸]");
             String who=parts[1];
@@ -548,6 +621,7 @@ final class RoomState {
             case "sync": return sync(p,q,now);
             case "world": return world(p,q,now);
             case "climate": return climate(p,q.get("season"),q.get("weather"));
+            case "live-weather": return publishLiveWeather(p,q);
             case "snowball": return snowball(p,q,now);
             case "gamemode": return gameMode(p,q.get("mode"),q.get("target"));
             case "say": return say(p,q,now);

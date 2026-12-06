@@ -1,10 +1,23 @@
 const seasons = new Set(['auto', 'spring', 'summer', 'autumn', 'winter']);
-const weatherModes = new Set(['auto', 'clear', 'snow']);
+const weatherModes = new Set(['auto', 'clear', 'snow', 'live']);
 const gameModes = new Set(['normal', 'infinite', 'spectator']);
+const weatherNames = {clear:'晴天', cloudy:'多云', fog:'雾', rain:'下雨', snow:'飘雪', thunderstorm:'雷阵雨'};
+const liveTimeFormatter = (() => {
+    try { return new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'}); }
+    catch { return null; }
+})();
+function liveTime(value) {
+    if (!Number.isFinite(value) || value <= 0 || Math.abs(value) > 8.64e15) return '未知';
+    const date = new Date(value);
+    if (liveTimeFormatter) return liveTimeFormatter.format(date);
+    return new Date(value + 28800000).toISOString().slice(5, 16).replace('T', ' ');
+}
+function textIfChanged(node, value) { if (node.textContent !== value) node.textContent = value; }
 const seasonNames = {spring:'春季', summer:'夏季', autumn:'秋季', winter:'冬季'};
 
 export function createSettings({engine, controller, onRequestOpen, onRequestClose, onReset, getFrameLimit, setFrameLimit, getMovementFps, onQualityChange, getTimeAccess, setTime,
-    onClimateChange = () => false, onFireworkSoundChange = () => {}, onGameModeChange = () => false}) {
+    onClimateChange = () => false, onFireworkSoundChange = () => {}, onGameModeChange = () => false,
+    onRefreshLiveWeather = () => false}) {
     const toggle = document.getElementById('settings-toggle');
     const panel = document.getElementById('settings-panel');
     const quality = panel.querySelector('.settings-quality');
@@ -15,6 +28,12 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
     const season = panel.querySelector('#settings-season');
     const weather = panel.querySelector('#settings-weather');
     const climateStatus = panel.querySelector('#settings-climate-status');
+    const liveOption = weather.querySelector('option[value="live"]');
+    const liveBox = panel.querySelector('#settings-live-weather');
+    const liveSummary = panel.querySelector('#settings-live-summary');
+    const liveStatus = panel.querySelector('#settings-live-state');
+    const liveTimes = panel.querySelector('#settings-live-times');
+    const liveRefresh = panel.querySelector('#settings-live-refresh');
     const soundVolume = panel.querySelector('#settings-firework-volume');
     const soundValue = panel.querySelector('#settings-firework-volume-value');
     const gameMode = panel.querySelector('#settings-game-mode');
@@ -66,28 +85,95 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
     }
     gameMode.addEventListener('change', changeGameMode);
     refreshGameMode();
-    let climateState = {season:'auto', weather:'auto', online:false, isHost:false, supported:true};
+    let climateState = {season:'auto', weather:'auto', online:false, isHost:false, supported:true, liveSupported:true};
     let climateRevision = 0, climateBusy = false, climateError = '';
+    let liveWeatherState = {snapshot:null, status:'unavailable', loading:false, error:false};
+    let liveRevision = 0, liveRefreshBusy = false, liveRefreshError = '';
+    function refreshLiveWeather() {
+        const selected = climateState.weather === 'live';
+        liveBox.hidden = !selected;
+        const readonly = climateState.online && (!climateState.isHost || !climateState.supported || climateState.liveSupported !== true);
+        const busy = liveRefreshBusy || liveWeatherState.loading;
+        liveRefresh.disabled = !selected || readonly || climateBusy || busy;
+        textIfChanged(liveRefresh, busy ? '正在更新…' : '刷新天气');
+        liveBox.setAttribute('aria-busy', String(busy));
+        const snapshot = liveWeatherState.snapshot;
+        const details = [snapshot && liveWeatherState.status === 'unavailable' ? '海林市最近资料' : '海林市'];
+        if (snapshot) {
+            details.push(weatherNames[snapshot.condition] || '天气资料');
+            if (Number.isFinite(snapshot.tempC)) details.push(snapshot.tempC.toFixed(1) + '°C');
+            if (Number.isFinite(snapshot.cloudCover)) details.push('云量 ' + Math.round(snapshot.cloudCover) + '%');
+            if (Number.isFinite(snapshot.windSpeed)) details.push('风速 ' + snapshot.windSpeed.toFixed(1) + ' m/s');
+        } else details.push('尚未取得天气资料');
+        textIfChanged(liveSummary, details.join(' · '));
+        const notes = [];
+        if (busy) notes.push(climateState.online && !climateState.isHost ? '房主正在更新天气。' : '正在获取天气。');
+        if (liveWeatherState.status === 'fresh' && snapshot) notes.push('使用最近获取的模型天气。');
+        else if (liveWeatherState.status === 'stale' && snapshot) notes.push('使用缓存天气，数据已超过常规刷新间隔。');
+        else notes.push('实时资料暂不可用，当前按预设天气显示；网络恢复后自动重试。');
+        if (liveWeatherState.error && snapshot) notes.push('最近一次更新暂时失败，保留最近获取的资料。');
+        if (climateState.online && climateState.liveSupported !== true) notes.push('实时天气需要房间升级到 3.1。');
+        else if (climateState.online && !climateState.isHost) notes.push('由房主获取并同步，无需在本机刷新。');
+        else notes.push('约每 15 分钟更新，不使用设备定位。');
+        if (liveRefreshError) notes.push(liveRefreshError);
+        textIfChanged(liveStatus, notes.join(''));
+        liveTimes.hidden = !snapshot;
+        textIfChanged(liveTimes, snapshot ? '模型数据：' + liveTime(snapshot.observedAt) + ' · 最近获取：' + liveTime(snapshot.fetchedAt) + '（北京时间）' : '');
+    }
+    function setLiveWeatherState(state = {}) {
+        state = state && typeof state === 'object' ? state : {};
+        liveRevision++;
+        const value = state.snapshot;
+        const snapshot = value && typeof value === 'object' && weatherNames[value.condition] &&
+            Number.isFinite(value.observedAt) && value.observedAt > 0 && value.observedAt <= 8.64e15 &&
+            Number.isFinite(value.fetchedAt) && value.fetchedAt > 0 && value.fetchedAt <= 8.64e15 ? value : null;
+        liveWeatherState = {snapshot, status:snapshot && ['fresh','stale'].includes(state.status) ? state.status : 'unavailable',
+            loading:state.loading === true, error:Boolean(state.error)};
+        liveRefreshError = '';
+        refreshLiveWeather();
+    }
+    async function refreshLiveWeatherNow() {
+        if (liveRefresh.disabled) return;
+        const revision = liveRevision;
+        liveRefreshBusy = true;
+        liveRefreshError = '';
+        refreshLiveWeather();
+        try {
+            const accepted = await onRefreshLiveWeather();
+            if (accepted === false && revision === liveRevision) liveRefreshError = '暂时无法刷新，稍后会自动重试。';
+        } catch {
+            if (revision === liveRevision) liveRefreshError = '暂时无法刷新，稍后会自动重试。';
+        } finally {
+            liveRefreshBusy = false;
+            refreshLiveWeather();
+        }
+    }
+    liveRefresh.addEventListener('click', refreshLiveWeatherNow);
     function refreshClimate() {
         season.value = climateState.season;
         weather.value = climateState.weather;
         const readonly = climateState.online && (!climateState.supported || !climateState.isHost);
         season.disabled = weather.disabled = readonly || climateBusy;
+        if (liveOption) liveOption.disabled = climateState.online && climateState.liveSupported !== true;
         const notes = [];
         const current = seasonNames[climateState.resolvedSeason];
-        if (current) notes.push('当前：' + current + ' · ' + (climateState.resolvedWeather === 'snow' ? '飘雪' : '晴天') + '。');
+        if (current) notes.push('当前：' + current + ' · ' + (weatherNames[climateState.resolvedWeather] || '晴天') + '。');
         if (climateState.online && !climateState.supported) notes.push('房主更新游戏后可设置季节和天气。');
         else if (climateState.online && !climateState.isHost) notes.push('季节和天气由房主统一设置。');
-        else if (climateState.online) notes.push(climateBusy ? '正在同步设置…' : '修改后同房间同步。');
-        else notes.push('自动模式跟随现实日期。');
-        if (climateState.weather === 'snow' && climateState.resolvedSeason !== 'winter') notes.push('飘雪仅在冬季出现。');
-        climateStatus.textContent = climateError || notes.join('');
+        else if (climateState.online) notes.push(climateBusy ? '正在同步设置。' : '修改后同步给同学。');
+        else if (climateState.weather !== 'live') notes.push('自动模式跟随真实日期。');
+        if (climateState.online && climateState.supported && climateState.liveSupported !== true) notes.push('实时天气需要房间升级到 3.1。');
+        if (climateState.weather === 'snow' && climateState.resolvedSeason !== 'winter') notes.push('手动飘雪仅在冬季出现。');
+        textIfChanged(climateStatus, climateError || notes.join(''));
+        refreshLiveWeather();
     }
     function setClimateState(state = {}) {
         climateRevision++;
         climateState = {...climateState, ...state,
             season:seasons.has(state.season) ? state.season : climateState.season,
-            weather:weatherModes.has(state.weather) ? state.weather : climateState.weather};
+            weather:weatherModes.has(state.weather) ? state.weather : climateState.weather,
+            liveSupported:state.online === true ? state.liveSupported === true :
+                state.liveSupported === undefined ? climateState.liveSupported : state.liveSupported === true};
         climateError = '';
         refreshClimate();
     }
@@ -95,7 +181,8 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
         if (season.disabled || weather.disabled) return;
         const previous = climateState, revision = climateRevision;
         const choice = {season:season.value, weather:weather.value};
-        if (!seasons.has(choice.season) || !weatherModes.has(choice.weather)) { refreshClimate(); return; }
+        if (!seasons.has(choice.season) || !weatherModes.has(choice.weather) ||
+            choice.weather === 'live' && climateState.online && climateState.liveSupported !== true) { refreshClimate(); return; }
         climateState = {...climateState, ...choice};
         climateBusy = true;
         climateError = '';
@@ -107,8 +194,10 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
                 climateError = '暂时无法更改，请稍后再试。';
             }
         } catch {
-            if (revision === climateRevision) climateState = previous;
-            climateError = '暂时无法更改，请稍后再试。';
+            if (revision === climateRevision) {
+                climateState = previous;
+                climateError = '暂时无法更改，请稍后再试。';
+            }
         } finally {
             climateBusy = false;
             refreshClimate();
@@ -220,6 +309,7 @@ export function createSettings({engine, controller, onRequestOpen, onRequestClos
         refreshRenderInfo,
         refreshTime,
         setClimateState,
+        setLiveWeatherState,
         setGameModeState,
         getFireworkSoundVolume: () => fireworkVolume,
         setFireworkSoundVolume: value => applyFireworkVolume(value, true),

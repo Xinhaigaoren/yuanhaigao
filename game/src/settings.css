@@ -150,6 +150,17 @@
 .settings-climate { margin-top: 14px; }
 .settings-climate .settings-frame:first-child { margin-top: 0; }
 #settings-climate-status { margin: 7px 0 0; color: #bfcec2; font-size: 12px; line-height: 1.5; font-weight: 400; }
+.settings-live-weather { margin-top: 9px; padding: 10px; border: 1px solid #526c5f; border-radius: 9px; background: #233b32; }
+.settings-live-weather p { margin: 0; font-size: 12px; line-height: 1.55; color: #c8d6cc; }
+.settings-live-weather .settings-live-summary { color: #eff2da; font-size: 13px; font-weight: 600; }
+#settings-live-state, #settings-live-times { margin-top: 5px; }
+#settings-live-times { font-variant-numeric: tabular-nums; }
+.settings-live-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.settings-live-weather .settings-live-source { font-size: 11px; }
+.settings-live-source a { color: #e1eabb; text-underline-offset: 2px; }
+#settings-live-refresh { flex: 0 0 auto; min-height: 44px; padding: 7px 11px; border: 1px solid #819580; border-radius: 8px; background: #365443; color: #f5f6e9; font: inherit; font-size: 13px; touch-action: manipulation; }
+#settings-live-refresh:disabled { opacity: .62; cursor: default; }
+#settings-live-refresh:not(:disabled):hover { background: #48684f; }
 .settings-game-mode { margin: 0 0 16px; }
 .settings-game-mode .settings-frame { margin-top: 0; }
 #settings-game-mode-status { margin: 7px 0 0; color: #bfcec2; font-size: 12px; line-height: 1.5; font-weight: 400; }

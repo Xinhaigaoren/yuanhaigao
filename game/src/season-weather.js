@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import {climatePreferences,resolveClimate} from './climate-state.js';
 
 export const snowParticleCapacity=600;
+export const rainParticleCapacity=600;
 const weatherSpan=40,weatherHeight=24;
+const animatedWeather=new Set(['snow','rain','thunderstorm']);
 const plantNames=/\b(broadleaf|conifer|poplar)\s*\/\s*(\d+)$/;
 
 function surfaceKind(name='') {
@@ -217,6 +219,49 @@ export function snowParticleAt(index,now,camera,target={}) {
     return target;
 }
 
+const rainSeeds=Array.from({length:rainParticleCapacity},(_,i)=>{
+    const a=randomBits(i+0x482bc),b=randomBits(a),c=randomBits(b);
+    return {x:(a&65535)/65536*weatherSpan,z:(a>>>16)/65536*weatherSpan,
+        y:(b&65535)/65536*weatherHeight,speed:11+(b>>>16)/65536*5,
+        length:.23+(c&65535)/65536*.23};
+});
+
+// Each drop is a short world-space line, not a blurred full-screen overlay.
+// Wrapping and time are analytic so a parked frame never integrates old motion.
+export function rainParticleAt(index,now,camera,windX=0,windZ=0,target={}) {
+    const s=rainSeeds[index%rainParticleCapacity],t=now*.001;
+    const left=camera.x-weatherSpan*.5,front=camera.z-weatherSpan*.5,bottom=camera.y-6;
+    target.x=left+mod(s.x+windX*t-left,weatherSpan);
+    target.z=front+mod(s.z+windZ*t-front,weatherSpan);
+    target.y=bottom+mod(s.y-s.speed*t-bottom,weatherHeight);
+    target.tailX=target.x-windX*s.length/s.speed;
+    target.tailY=target.y+s.length;
+    target.tailZ=target.z-windZ*s.length/s.speed;
+    return target;
+}
+
+const weatherAtmospheres={
+    clear:{active:false,sun:1,sky:1,fill:1,mix:0,fogMix:0,near:230,far:820,
+        skyDay:'#b9ced6',skyNight:'#07131f',fogDay:'#bdcdd1',fogNight:'#10202c'},
+    cloudy:{active:true,sun:.57,sky:.90,fill:1.05,mix:.64,fogMix:.36,near:180,far:700,
+        skyDay:'#acb8bd',skyNight:'#111b29',fogDay:'#b6c1c5',fogNight:'#17232f'},
+    rain:{active:true,sun:.30,sky:.82,fill:.96,mix:.82,fogMix:.70,near:100,far:430,
+        skyDay:'#8e9fa8',skyNight:'#101b29',fogDay:'#a8bbc2',fogNight:'#182a38'},
+    snow:{active:true,sun:.45,sky:.91,fill:1.02,mix:.76,fogMix:.55,near:130,far:560,
+        skyDay:'#b4c1c8',skyNight:'#172433',fogDay:'#c2cfd4',fogNight:'#213344'},
+    fog:{active:true,sun:.40,sky:.94,fill:1.04,mix:.72,fogMix:.95,near:18,far:155,
+        skyDay:'#bac4c7',skyNight:'#24303b',fogDay:'#bac4c7',fogNight:'#24303b'},
+    thunderstorm:{active:true,sun:.18,sky:.72,fill:.87,mix:.91,fogMix:.82,near:75,far:340,
+        skyDay:'#778b97',skyNight:'#101a26',fogDay:'#93aab6',fogNight:'#182b3b'},
+};
+const liveFields=['provider','location','condition','code','tempC','cloudCover','precipitation','windSpeed','windDirection','observedAt','fetchedAt'];
+function sameLive(a,b) {
+    if(a===b)return true;
+    if(!a||!b)return false;
+    for(let i=0;i<liveFields.length;i++)if(a[liveFields[i]]!==b[liveFields[i]])return false;
+    return true;
+}
+
 function makeNoise() {
     const data=new Uint8Array(64*64);
     for(let i=0;i<data.length;i++)data[i]=70+randomBits(i+779)%186;
@@ -329,10 +374,28 @@ export function createCampusSeasons({scene,model,camera,renderer}) {
             }`,
     });
     const snow=new THREE.Points(geometry,material);snow.name='CampusSeasonSnow';snow.frustumCulled=false;snow.visible=false;scene.add(snow);
+    const rainPositions=new Float32Array(rainParticleCapacity*6),rainAlpha=new Float32Array(rainParticleCapacity*2);
+    const rainGeometry=new THREE.BufferGeometry(),rainPosition=new THREE.BufferAttribute(rainPositions,3),rainOpacity=new THREE.BufferAttribute(rainAlpha,1);
+    rainPosition.setUsage(THREE.DynamicDrawUsage);rainOpacity.setUsage(THREE.DynamicDrawUsage);
+    rainGeometry.setAttribute('position',rainPosition);rainGeometry.setAttribute('dropAlpha',rainOpacity);rainGeometry.setDrawRange(0,0);
+    const rainUniforms={tint:{value:new THREE.Color('#b0c7d5')}};
+    const rainMaterial=new THREE.ShaderMaterial({uniforms:rainUniforms,transparent:true,depthWrite:false,depthTest:true,toneMapped:false,
+        vertexShader:`attribute float dropAlpha; varying float alpha;
+            void main(){alpha=dropAlpha;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+        fragmentShader:`uniform vec3 tint; varying float alpha;
+            void main(){if(alpha<0.005)discard;gl_FragColor=vec4(tint,alpha);
+                #include <colorspace_fragment>
+            }`,
+    });
+    const rain=new THREE.LineSegments(rainGeometry,rainMaterial);rain.name='CampusLiveRain';rain.frustumCulled=false;rain.visible=false;scene.add(rain);
     let preference=climatePreferences(null),offset=0,state,revision=0,applied='',budget=snowParticleCapacity,darkness=0,disposed=false,viewportHeight=720;
     let stateDirty=true,lastEpoch=-Infinity;
-    let hiddenRoofCount=0,lastRendered=0;
+    let hiddenRoofCount=0,lastRendered=0,lastSnow=0,lastRain=0,atmosphereCondition='',atmosphereCloud=-1;
     const point={},viewport=new THREE.Vector2(),dayTint=new THREE.Color('#e2ebf0'),nightTint=new THREE.Color('#6d819a');
+    const rainDayTint=new THREE.Color('#b0c7d5'),rainNightTint=new THREE.Color('#68849a');
+    const atmosphere={active:false,condition:'clear',skyMix:0,fogMix:0,sunFactor:1,skyFactor:1,fillFactor:1,
+        fogNear:230,fogFar:820,skyColor:new THREE.Color(),fogColor:new THREE.Color()};
+    const skyDay=new THREE.Color(),skyNight=new THREE.Color(),fogDay=new THREE.Color(),fogNight=new THREE.Color();
     function sharedEpoch(now=Date.now()) {
         let epoch=now+offset;
         if(!Number.isFinite(epoch)||Math.abs(epoch+28800000)>8.64e15)epoch=Date.now();
@@ -342,19 +405,42 @@ export function createCampusSeasons({scene,model,camera,renderer}) {
         const epoch=sharedEpoch(now);
         if(stateDirty||!state||epoch<lastEpoch||state.nextChangeAt>0&&epoch>=state.nextChangeAt) {
             const next=resolveClimate(preference,epoch);
-            if(!state||next.season!==state.season||next.weather!==state.weather||next.resolvedSeason!==state.resolvedSeason||next.resolvedWeather!==state.resolvedWeather)revision++;
+            if(!state||next.season!==state.season||next.weather!==state.weather||next.resolvedSeason!==state.resolvedSeason||next.resolvedWeather!==state.resolvedWeather||
+                next.liveStatus!==state.liveStatus||!sameLive(next.live,state.live))revision++;
             state={...next,revision};stateDirty=false;
         } else state.nextChangeMs=state.nextChangeAt>0?Math.max(1,state.nextChangeAt-epoch):0;
         lastEpoch=epoch;
         return state;
     }
+    function getAtmosphere() {
+        const current=resolve(),condition=current.usingLive?current.resolvedWeather:'clear';
+        const cloud=current.usingLive?current.live.cloudCover:0;
+        if(condition!==atmosphereCondition||cloud!==atmosphereCloud) {
+            const p=weatherAtmospheres[condition]??weatherAtmospheres.clear;
+            atmosphere.active=p.active;atmosphere.condition=condition;
+            atmosphere.skyMix=p.mix;atmosphere.fogMix=p.fogMix;
+            atmosphere.sunFactor=p.sun;atmosphere.skyFactor=p.sky;atmosphere.fillFactor=p.fill;
+            if(condition==='cloudy') {
+                const coverage=THREE.MathUtils.clamp(cloud/100,0,1);
+                atmosphere.skyMix=.24+.44*coverage;atmosphere.fogMix=.18+.20*coverage;
+                atmosphere.sunFactor=.90-.36*coverage;
+            }
+            atmosphere.fogNear=p.near;atmosphere.fogFar=p.far;
+            skyDay.set(p.skyDay);skyNight.set(p.skyNight);fogDay.set(p.fogDay);fogNight.set(p.fogNight);
+            atmosphereCondition=condition;atmosphereCloud=cloud;
+        }
+        atmosphere.skyColor.lerpColors(skyDay,skyNight,darkness);
+        atmosphere.fogColor.lerpColors(fogDay,fogNight,darkness);
+        return atmosphere;
+    }
     return {
         setClimate(value,serverOffset=0) {
-            const next=climatePreferences(value),nextOffset=Number.isFinite(serverOffset)?serverOffset:0;
-            if(next.season!==preference.season||next.weather!==preference.weather||nextOffset!==offset)stateDirty=true;
+            const nextOffset=Number.isFinite(serverOffset)?serverOffset:0,next=climatePreferences(value,Date.now()+nextOffset);
+            if(next.season!==preference.season||next.weather!==preference.weather||nextOffset!==offset||!sameLive(next.live,preference.live))stateDirty=true;
             preference=next;offset=nextOffset;resolve();
         },
         getState:now=>({...resolve(now)}),
+        getAtmosphere,
         getSnowGround:(x,z,y,target)=>resolve().resolvedSeason==='winter'?ground.query(x,z,y,target):null,
         setDarkness(value){darkness=Number.isFinite(value)?THREE.MathUtils.clamp(value,0,1):0;},
         setViewportHeight(value){if(Number.isFinite(value)&&value>0)viewportHeight=value;},
@@ -363,7 +449,7 @@ export function createCampusSeasons({scene,model,camera,renderer}) {
             if(disposed)return;
             const current=resolve(now);
             if(applied!==current.resolvedSeason){materials.apply(current.resolvedSeason);applied=current.resolvedSeason;}
-            hiddenRoofCount=0;let count=0;
+            hiddenRoofCount=0;let count=0,rainCount=0;
             if(current.resolvedWeather==='snow'&&budget>0) {
                 const localTime=lastEpoch;
                 for(let i=0;i<snowParticleCapacity&&count<budget;i++) {
@@ -375,22 +461,50 @@ export function createCampusSeasons({scene,model,camera,renderer}) {
                     positions[count*3]=dx;positions[count*3+1]=dy;positions[count*3+2]=dz;
                     diameters[count]=point.diameter;opacity[count]=fade*.72;count++;
                 }
+            } else if(current.usingLive&&(current.resolvedWeather==='rain'||current.resolvedWeather==='thunderstorm')&&budget>0) {
+                const live=current.live,wind=Math.min(18,Math.max(0,live.windSpeed))*.12;
+                const direction=live.windDirection*Math.PI/180,windX=-Math.sin(direction)*wind,windZ=-Math.cos(direction)*wind;
+                const desired=current.resolvedWeather==='thunderstorm'?rainParticleCapacity:
+                    Math.min(rainParticleCapacity,240+Math.round(Math.min(4,live.precipitation)*90));
+                const limit=Math.min(budget,desired);
+                for(let i=0;i<rainParticleCapacity&&rainCount<limit;i++) {
+                    rainParticleAt(i,lastEpoch,cameraPosition,windX,windZ,point);
+                    // A wind-slanted tail can cross a roof-cell edge even when
+                    // its lower end is exposed. The line spans under one cell
+                    // in X/Z, so the four box corners cover every touched cell.
+                    const ceiling=Math.max(snowCoverHeight(cover,point.x,point.z),
+                        snowCoverHeight(cover,point.tailX,point.tailZ),
+                        snowCoverHeight(cover,point.x,point.tailZ),snowCoverHeight(cover,point.tailX,point.z));
+                    if(point.y<=ceiling+.04){hiddenRoofCount++;continue;}
+                    const dx=point.x-cameraPosition.x,dy=point.y-cameraPosition.y,dz=point.z-cameraPosition.z;
+                    const fade=1-THREE.MathUtils.smoothstep(Math.hypot(dx,dz),14,20);
+                    if(fade<=.005)continue;
+                    const at=rainCount*6,alpha=rainCount*2;
+                    rainPositions[at]=dx;rainPositions[at+1]=dy;rainPositions[at+2]=dz;
+                    rainPositions[at+3]=point.tailX-cameraPosition.x;rainPositions[at+4]=point.tailY-cameraPosition.y;rainPositions[at+5]=point.tailZ-cameraPosition.z;
+                    rainAlpha[alpha]=fade*.24;rainAlpha[alpha+1]=fade*.10;rainCount++;
+                }
             }
             snow.position.copy(cameraPosition);snow.updateMatrixWorld(true);
             geometry.setDrawRange(0,count);snow.visible=count>0;
+            rain.position.copy(cameraPosition);rain.updateMatrixWorld(true);
+            rainGeometry.setDrawRange(0,rainCount*2);rain.visible=rainCount>0;
             const height=renderer?.getDrawingBufferSize?renderer.getDrawingBufferSize(viewport).y:viewportHeight;
             uniforms.pixels.value=(camera.projectionMatrix.elements[5]*.5)*height;
             uniforms.tint.value.lerpColors(dayTint,nightTint,darkness);
+            rainUniforms.tint.value.lerpColors(rainDayTint,rainNightTint,darkness);
             // Fixed 600-entry buffers are only about 12 KB in total. Uploading
             // them whole avoids allocating per-frame update-range objects.
             if(count)for(let i=0;i<attributes.length;i++)attributes[i].needsUpdate=true;
-            lastRendered=count;
+            if(rainCount){rainPosition.needsUpdate=true;rainOpacity.needsUpdate=true;}
+            lastSnow=count;lastRain=rainCount;lastRendered=count+rainCount;
         },
-        refreshMs(){const s=resolve();return s.resolvedWeather==='snow'?16:Math.min(3600000,s.nextChangeMs);},
+        refreshMs(){const s=resolve();return animatedWeather.has(s.resolvedWeather)?16:Math.min(3600000,s.nextChangeMs);},
         stats:()=>({particles:lastRendered,capacity:snowParticleCapacity,budget,hiddenRoofCount,materials:materials.count,
+            snowParticles:lastSnow,rainParticles:lastRain,rainCapacity:rainParticleCapacity,
             coverWidth:cover.width,coverHeight:cover.height,coverTriangles:cover.triangles,coverRasterTriangles:cover.rasterTriangles,
             snowGround:ground.stats()}),
         getOcclusion:()=>cover,
-        dispose(){if(disposed)return;disposed=true;scene.remove(snow);geometry.dispose();material.dispose();materials.dispose();},
+        dispose(){if(disposed)return;disposed=true;scene.remove(snow);scene.remove(rain);geometry.dispose();material.dispose();rainGeometry.dispose();rainMaterial.dispose();materials.dispose();},
     };
 }

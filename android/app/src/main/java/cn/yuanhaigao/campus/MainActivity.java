@@ -28,6 +28,9 @@ import java.util.Collections;
 public final class MainActivity extends Activity {
     private static final String ASSETS = "https://appassets.androidplatform.net/assets/";
     private static final String GAME = ASSETS + "index.html";
+    private static final String WEATHER_URL = "https://api.open-meteo.com/v1/forecast?latitude=44.57149&longitude=129.38539&current=temperature_2m,weather_code,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m&wind_speed_unit=ms&timeformat=unixtime&timezone=UTC&forecast_days=1";
+    private static final String WEATHER_SOURCE = "https://open-meteo.com/";
+    private static final String WEATHER_LICENSE = "https://creativecommons.org/licenses/by/4.0/";
     private static final String FEEDBACK = "https://v.wjx.cn/vm/PUKctDh.aspx";
     private WebView game;
     private LanBridge lan;
@@ -49,7 +52,7 @@ public final class MainActivity extends Activity {
         settings.setAllowContentAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " YuanHaiGaoApp/3.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " YuanHaiGaoApp/3.1");
         game.setWebViewClient(new CampusClient());
         game.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) publishViewport();
@@ -186,6 +189,7 @@ public final class MainActivity extends Activity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String url = request.getUrl().toString();
+            if (isWeatherRequest(url, request.getMethod(), request.isForMainFrame())) return null;
             if (!url.startsWith(ASSETS)) {
                 if (url.startsWith("blob:") || url.startsWith("data:")) return null;
                 return missingAsset();
@@ -201,7 +205,7 @@ public final class MainActivity extends Activity {
                 InputStream data = getAssets().open(name, AssetManager.ACCESS_STREAMING);
                 if (html) {
                     String policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                            + "img-src 'self' blob: data:; connect-src 'self' blob: data:; "
+                            + "img-src 'self' blob: data:; connect-src 'self' blob: data: https://api.open-meteo.com/v1/forecast; "
                             + "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
                     return new WebResourceResponse("text/html", "UTF-8", 200, "OK",
                             Collections.singletonMap("Content-Security-Policy", policy), data);
@@ -232,9 +236,23 @@ public final class MainActivity extends Activity {
         }
     }
 
+    static boolean isWeatherRequest(String url, String method, boolean mainFrame) {
+        // Only this read-only city forecast is a network resource. This is not a
+        // native URL proxy; assets and all other external requests keep their rules.
+        return !mainFrame && "GET".equals(method) && WEATHER_URL.equals(url);
+    }
+
     private boolean handleNavigation(String url) {
         if (GAME.equals(url)) {
             return false;
+        }
+        if (WEATHER_SOURCE.equals(url) || WEATHER_LICENSE.equals(url)) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (ActivityNotFoundException missingBrowser) {
+                Toast.makeText(this, "未找到可打开链接的浏览器", Toast.LENGTH_LONG).show();
+            }
+            return true;
         }
         // Some WebViews omit an empty fragment from the event's URL.
         if (FEEDBACK.equals(url) || (FEEDBACK + "#").equals(url)) {

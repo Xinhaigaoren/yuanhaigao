@@ -129,9 +129,19 @@
                                 <option value="auto" selected>自动</option>
                                 <option value="clear">晴天</option>
                                 <option value="snow">飘雪（冬季）</option>
+                                <option value="live">海林实时天气</option>
                             </select>
                         </label>
                         <p id="settings-climate-status" role="status" aria-live="polite">自动模式跟随现实日期。</p>
+                        <section class="settings-live-weather" id="settings-live-weather" aria-label="海林实时天气" aria-busy="false" hidden>
+                            <p id="settings-live-summary" class="settings-live-summary">海林市 · 尚未取得天气资料</p>
+                            <p id="settings-live-state" role="status" aria-live="polite">实时资料暂不可用，当前按预设天气显示。</p>
+                            <p id="settings-live-times" hidden></p>
+                            <div class="settings-live-actions">
+                                <p class="settings-live-source">模型天气，非校园现场实测。<br>数据：<a id="settings-live-source" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></p>
+                                <button id="settings-live-refresh" type="button" aria-describedby="settings-live-state" disabled>刷新天气</button>
+                            </div>
+                        </section>
                     </section>
                     <div class="settings-sensitivity">
                         <label for="settings-look-sensitivity">镜头灵敏度</label>

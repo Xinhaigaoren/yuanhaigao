@@ -149,7 +149,8 @@ function createSky(scene) {
     stars.needsUpdate = true;
     const material = new THREE.ShaderMaterial({
         side:THREE.BackSide, depthWrite:false, toneMapped:false,
-        uniforms: {night:{value:0}, stars:{value:stars}, day:{value:scene.background.clone()}},
+        uniforms: {night:{value:0}, stars:{value:stars}, day:{value:scene.background.clone()},
+            weatherCover:{value:0}, weatherSky:{value:scene.background.clone()}},
         vertexShader:`varying vec3 ray; varying vec2 starsUv;
             void main() {
                 ray = position; starsUv = uv;
@@ -157,6 +158,7 @@ function createSky(scene) {
                 gl_Position = p.xyww;
             }`,
         fragmentShader:`uniform float night; uniform sampler2D stars; uniform vec3 day;
+            uniform float weatherCover; uniform vec3 weatherSky;
             varying vec3 ray; varying vec2 starsUv;
             void main() {
                 vec3 dir = normalize(ray);
@@ -174,6 +176,7 @@ function createSky(scene) {
                 deep += vec3(.06,.076,.11)*(1.-smoothstep(.008,.082,moonDistance));
                 float dusk = 4.*night*(1.-night);
                 vec3 sky = mix(day,deep,night) + vec3(.22,.06,.012)*dusk*(1.-smoothstep(0.,.44,y));
+                if (weatherCover > 0.) sky = mix(sky,weatherSky,weatherCover);
                 gl_FragColor = vec4(sky,1.);
                 #include <colorspace_fragment>
             }`,
@@ -207,7 +210,7 @@ export function createCampusNight(scene, model, sky, sun, fill) {
     });
     const groundLight = illuminateGround(model, lamps);
     let previous = -1;
-    return night => {
+    const apply = night => {
         if (night === previous) return;
         previous = night;
         const dusk = 4*night*(1-night);
@@ -221,4 +224,9 @@ export function createCampusNight(scene, model, sky, sun, fill) {
         for (const ink of inks) ink.material.emissive.lerpColors(ink.day, ink.night, night);
         groundLight.value = night;
     };
+    apply.setWeather = (cover, color) => {
+        dome.material.uniforms.weatherCover.value = THREE.MathUtils.clamp(cover || 0, 0, 1);
+        if (color) dome.material.uniforms.weatherSky.value.copy(color);
+    };
+    return apply;
 }

@@ -1,5 +1,5 @@
 (() => {
-    const panel = document.querySelector('.settings-content');
+    const panel = document.getElementById('page-room');
     if (!panel) return;
     const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
         (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -12,13 +12,13 @@
         '若显示「作为网页 App 打开」，请开启它。进入游戏后请横放手机。</p>' +
         '<button class="iphone-retry" type="button" hidden>重试保存离线资源</button>';
     section.querySelector('.iphone-help').hidden = !ios || Boolean(standalone);
-    panel.insertBefore(section, document.getElementById('settings-resume'));
+    panel.append(section);
     const status = section.querySelector('.iphone-status');
     const retry = section.querySelector('.iphone-retry');
     let pending = false;
     async function prepare() {
         if (pending) return;
-        if (!isSecureContext || !('serviceWorker' in navigator)) {
+        if (location.protocol === 'file:' || !isSecureContext || !('serviceWorker' in navigator)) {
             status.textContent = '离线安装需要通过 HTTPS 网址打开。';
             return;
         }

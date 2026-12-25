@@ -1,6 +1,6 @@
 const scope = new URL('./', self.location.href);
 const PREFIX = 'yhg-iphone-' + scope.pathname + '-';
-const CACHE = PREFIX + '32319604fbd7674a';
+const CACHE = PREFIX + '92c57222a36aa5df';
 const HOME = new URL('index.html', scope).href;
 const files = ['index.html', 'manifest.webmanifest', 'install.js', 'iphone.css',
     'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
@@ -27,14 +27,14 @@ self.addEventListener('fetch', event => {
     if (homeNavigation) {
         event.respondWith((async () => {
             const cache = await caches.open(CACHE);
+            // The installed page, CSS and JS must come from the same release.
+            // A new worker preloads the next version while this one stays playable.
+            const installed = await cache.match(HOME);
+            if (installed) return installed;
             try {
-                const response = await fetch(request);
-                if (response.ok && response.headers.get('content-type')?.includes('text/html')) {
-                    await cache.put(HOME, response.clone()).catch(() => {});
-                }
-                return response;
+                return await fetch(request);
             } catch {
-                return await cache.match(HOME) || new Response(
+                return new Response(
                     '首次进入元海高需要联网，请恢复网络后重新打开。',
                     {status:503, headers:{'Content-Type':'text/plain; charset=utf-8'}}
                 );
